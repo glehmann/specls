@@ -34,14 +34,14 @@ editor that speaks LSP, and comes as an extension for VS Code.
   explanations, and the version of the dependencies.
 - **Code actions**: specls fixes findings, suppresses those you accept, declares patch files, and adds changelog
   entries.
-- **Containers**: specls runs in a container of the target distribution, with the macros and the linter of that
-  distribution.
+- **Containers**: `--container IMAGE` runs specls in a container of the distribution of your specs, with its macros,
+  its linter and its repositories.
 
 > [!WARNING]
 > rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints the specs as
 > you type them, and those of the whole workspace when it starts. For specs you don't trust, use `--linter rpmcrab`, or
-> run specls [in a container](#in-containers) without network or write access to the project. specls itself never asks
-> rpm to expand a spec: it shows the macros from their definitions.
+> run specls [in a container](#in-containers), which has no network. specls itself never asks rpm to expand a spec: it
+> shows the macros from their definitions.
 
 ## Getting started
 
@@ -204,6 +204,7 @@ Other actions:
 ```
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
        [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE]
+       [--container IMAGE]
 ```
 
 - `--macro-cache DIR`: copy the macro files that go to definition points at to `DIR`, at their full path. When specls
@@ -219,17 +220,61 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
   changes. Its format is the output of `dnf repoquery` with this query format, written with real tabs, as dnf5 doesn't
   read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, specls runs that query on dnf's cache,
   once, without refreshing it: the packages are then those of the host's repositories, as of its last `dnf` run.
+- `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
+  [In containers](#in-containers).
 
 `--stdio` is accepted and ignored: stdio is the only transport.
 
 ## In containers
 
 specls works on the system it runs in: it uses the macros of rpm, its macro path, the linter and its configuration. To
-work on the specs of another distribution, run specls in a container of that distribution:
+work on the specs of another distribution, `--container IMAGE` runs specls in a container of `IMAGE`, an image of that
+distribution:
 
-- mount the specs at the same path as on the host, so the paths of the editor are those of the container;
-- share a `--macro-cache` directory the same way;
-- with podman, add `--userns=keep-id` to give the container the files of the user.
+```sh
+specls --container registry.fedoraproject.org/fedora:45
+```
+
+A container also keeps the code of the specs that rpm runs away from your system. specls uses podman, or docker when
+podman is not installed.
+
+At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
+installs rpmlint and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the completion
+of the package names. This takes about a minute. specls answers the editor at once, so the editor doesn't give up, and
+serves the specs once the image is ready. Run in a terminal, the command only builds the image. specls builds the image
+again when `IMAGE` changes, like after a `podman pull`, and then removes the previous one.
+
+The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the
+host:
+
+- the root of the workspace, where the editor starts specls;
+- the files and directories of its options, like `--rpmlint-config`;
+- the directory of `--macro-cache`, so go to definition opens the macro files of the container. By default, it is a
+  directory of `~/.cache/specls` named after the derived image, as each image has its own macro files;
+- its own binary, which must be static, like those of the releases and of the VS Code extension.
+
+There are some limits:
+
+- When the repositories of `IMAGE` don't have rpmlint, like those of XCP-ng 8.3, specls runs without linter, unless
+  `IMAGE` has it.
+- The completion of the package names uses dnf: with yum or zypper, it has no packages.
+- When `IMAGE` doesn't have rpm's manual, `--spec-doc` gives it from the host.
+
+With Helix, in the `languages.toml` of the project, in `.helix`:
+
+```toml
+[language-server.specls]
+command = "specls"
+args = ["--container", "registry.fedoraproject.org/fedora:45"]
+```
+
+With VS Code, in the `.vscode/settings.json` of the project:
+
+```json
+{
+  "specls.server.args": ["--container", "registry.fedoraproject.org/fedora:45"]
+}
+```
 
 ## Building
 

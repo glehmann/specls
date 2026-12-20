@@ -1,0 +1,167 @@
+//! Runs specls in a container of the distribution of the specs, with podman or docker, for its
+//! rpm macros, linter and repositories. The container runs an image derived from the given one,
+//! with the linter, rpm's manual and the cache of the package manager, built once. specls
+//! answers the editor's `initialize` before building it, as editors wait for that answer only so
+//! long, then relays the messages to the specls of the container.
+
+use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{BufReader, IsTerminal};
+use std::os::fd::AsFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use lsp_server::{Message, Response};
+
+/// Installs what the image lacks, with the package manager it has, and fills its cache. `$need`
+/// is the linter to install, when the image lacks it. Without it in the repositories, like with
+/// XCP-ng 8.3, specls runs without linter.
+const SETUP: &str = "\
+if command -v dnf >/dev/null; then { ${need:+dnf -y install $need} || true; } \
+  && { test -e /usr/share/doc/rpm/spec.md || dnf -y --setopt=tsflags= reinstall rpm || true; } \
+  && dnf makecache; \
+elif command -v yum >/dev/null; then { ${need:+yum -y install $need} || true; } && yum makecache; \
+elif command -v zypper >/dev/null; then { ${need:+zypper -n install $need} || true; } && zypper -n refresh; \
+fi";
+
+/// Runs specls in a container of `image`, with `args`, for the editor: the paths of `mounts` and
+/// the current directory, the root of the workspace, are shared at the same path.
+pub fn serve(
+    image: &str,
+    mut args: Vec<String>,
+    mut mounts: Vec<PathBuf>,
+    rpmlint: bool,
+) -> Result<()> {
+    if !cfg!(target_env = "musl") {
+        bail!("--container needs a static specls, like the binaries of its releases");
+    }
+    let engine = ["podman", "docker"]
+        .into_iter()
+        .find(|e| Command::new(e).arg("--version").output().is_ok_and(|o| o.status.success()))
+        .context("--container needs podman or docker")?;
+    if std::io::stdin().is_terminal() {
+        eprintln!("specls: {} is ready", derived_image(engine, image, rpmlint)?);
+        return Ok(());
+    }
+    // The specls of the container is this one, with the same capabilities.
+    let mut input = BufReader::new(std::io::stdin());
+    let Some(Message::Request(initialize)) = Message::read(&mut input)? else {
+        bail!("the editor did not start with initialize");
+    };
+    let capabilities = serde_json::json!({ "capabilities": crate::capabilities() });
+    Message::Response(Response::new_ok(initialize.id.clone(), capabilities))
+        .write(&mut std::io::stdout())?;
+    let tag = derived_image(engine, image, rpmlint)?;
+    // The macro files differ from an image to another, at the same paths, so each image has its
+    // own cache.
+    if !args.iter().any(|a| a == "--macro-cache") {
+        let cache = std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
+            .context("no cache directory: give --macro-cache")?
+            .join("specls")
+            .join(&tag);
+        std::fs::create_dir_all(&cache)?;
+        args.extend(["--macro-cache".into(), cache.to_string_lossy().into_owned()]);
+        mounts.push(cache);
+    }
+    let cwd = std::env::current_dir()?;
+    mounts.push(cwd.clone());
+    let mut cmd = Command::new(engine);
+    cmd.args(["run", "--rm", "-i", "--network=none", "--security-opt", "label=disable"]);
+    // Rootless podman's root is the user; docker's is the host's root.
+    if engine == "docker" {
+        let me = std::fs::metadata("/proc/self")?;
+        cmd.args(["--user", &format!("{}:{}", me.uid(), me.gid()), "-e", "HOME=/tmp"]);
+    }
+    let exe = std::env::current_exe()?.canonicalize()?;
+    cmd.args(["-v", &format!("{}:/usr/local/bin/specls:ro", exe.display())]);
+    // A file is shared by its directory, to see it when it is replaced. The engines refuse to
+    // mount two volumes at the same path.
+    let dirs: BTreeSet<PathBuf> = mounts
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .map(|path| if path.is_dir() { path } else { path.parent().unwrap_or(&path).into() })
+        .collect();
+    for dir in dirs {
+        cmd.args(["-v", &format!("{0}:{0}", dir.display())]);
+    }
+    cmd.args(["-w", &cwd.to_string_lossy(), &tag, "specls"]).args(args);
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
+        bail!("running {engine}: no standard input or output");
+    };
+    // Its answer to initialize, already given, is dropped.
+    Message::Request(initialize).write(&mut to)?;
+    let mut from = BufReader::new(from);
+    Message::read(&mut from)?;
+    std::thread::spawn(move || std::io::copy(&mut input, &mut to));
+    // Not through `stdout()`, which holds the end of a message until a line end.
+    std::io::copy(
+        &mut from,
+        &mut std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned()?),
+    )?;
+    std::process::exit(child.wait()?.code().unwrap_or(1));
+}
+
+/// The image derived from `image`, built when it is not, named after the hash of the identifier
+/// of `image` and of its setup.
+fn derived_image(engine: &str, image: &str, rpmlint: bool) -> Result<String> {
+    let inspect = |image: &str| {
+        let output = Command::new(engine)
+            .args(["image", "inspect", "--format", "{{.Id}}", image])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    let id = match inspect(image) {
+        Some(id) => id,
+        None => {
+            run(Command::new(engine).args(["pull", image]))?;
+            inspect(image).context(format!("no image {image}"))?
+        }
+    };
+    let need = if rpmlint { "$(command -v rpmlint >/dev/null || echo rpmlint)" } else { "" };
+    let labels = [format!("label=specls.base={image}"), format!("label=specls.rpmlint={rpmlint}")];
+    let containerfile = format!(
+        "FROM {image}\nLABEL specls.base=\"{image}\" specls.rpmlint={rpmlint}\nRUN need={need}; {SETUP}\n"
+    );
+    let mut hasher = DefaultHasher::new();
+    (&id, &containerfile).hash(&mut hasher);
+    let tag = format!("specls-{:016x}", hasher.finish());
+    if inspect(&tag).is_none() {
+        eprintln!("specls: building {tag} from {image}");
+        let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("Containerfile"), containerfile)?;
+        let built = run(Command::new(engine)
+            .args(["build", "-t", &tag, "-f"])
+            .arg(dir.join("Containerfile"))
+            .arg(&dir));
+        std::fs::remove_dir_all(&dir)?;
+        built?;
+        // The images derived before from the same image, when it or the setup changed, are
+        // removed, unless a container runs them.
+        let old = Command::new(engine)
+            .args(["images", "--format", "{{.Repository}}:{{.Tag}}"])
+            .args(labels.iter().flat_map(|label| ["--filter", label]))
+            .output()?;
+        for name in String::from_utf8_lossy(&old.stdout).lines().filter(|name| !name.contains(&tag))
+        {
+            let _ = Command::new(engine).args(["rmi", name]).output();
+        }
+    }
+    Ok(tag)
+}
+
+/// Runs `cmd`, with its output on stderr, as stdout is the editor's.
+fn run(cmd: &mut Command) -> Result<()> {
+    let status = cmd.stdout(std::io::stderr().as_fd().try_clone_to_owned()?).status()?;
+    if !status.success() {
+        bail!("{cmd:?} failed: {status}");
+    }
+    Ok(())
+}

@@ -32,6 +32,18 @@ specls needs `rpm` for the macros, and a linter: `rpmlint` by default, or
 - `specls.trace.server`: log the messages with the server, in the specls
   output.
 
+To work on the specs of another distribution, run specls in a container of
+it, with podman or docker. In the project's `.vscode/settings.json`:
+
+```json
+{
+  "specls.server.args": ["--container", "registry.fedoraproject.org/fedora:45"]
+}
+```
+
+See [In containers](https://github.com/glehmann/specls#in-containers) for
+how it works.
+
 The command **specls: Restart the server** starts it again, which a change of
 these settings does too.
 

@@ -7,6 +7,7 @@
 mod actions;
 mod checks;
 mod completion;
+mod container;
 mod document;
 mod hints;
 mod hover;
@@ -67,7 +68,7 @@ const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) }
 
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
-              [--rpmlintrc-dir DIR] [--packages FILE]
+              [--rpmlintrc-dir DIR] [--packages FILE] [--container IMAGE]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -96,7 +97,12 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      the output of dnf repoquery --queryformat, of
                      %{name}, %{evr}, %{summary} and %{provides}, the
                      first three each followed by a tab, and the last by
-                     a line end; by default, those of dnf's cache";
+                     a line end; by default, those of dnf's cache
+  --container IMAGE  run specls in a container of IMAGE, the distribution of
+                     the specs, with podman, or else docker: specls builds an
+                     image from it, with the linter, rpm's manual and the
+                     cache of its repositories, at the first run, which a
+                     run in a terminal does alone";
 
 /// What a spec holds, for the requests on the whole workspace.
 #[derive(Clone)]
@@ -135,11 +141,14 @@ struct Options {
     spec_doc: Option<PathBuf>,
     packages: Option<PathBuf>,
     lint: lint::Config,
+    /// The image of the container to run specls in.
+    container: Option<String>,
 }
 
 fn main() -> Result<()> {
     let mut options = Options::default();
-    let mut args = std::env::args().skip(1);
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let mut args = argv.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().map(PathBuf::from).ok_or_else(|| anyhow!(USAGE));
         match arg.as_str() {
@@ -155,10 +164,24 @@ fn main() -> Result<()> {
             }
             "--rpmlint-config" => options.lint.files.push(value()?),
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
+            "--container" => options.container = Some(value()?.to_string_lossy().into_owned()),
             // Passed by some clients for the stdio transport, the only one.
             "--stdio" => {}
             _ => return Err(anyhow!(USAGE)),
         }
+    }
+    if let Some(image) = &options.container {
+        let i = argv.iter().position(|a| a == "--container").unwrap_or_default();
+        let args = [&argv[..i], &argv[i + 2..]].concat();
+        let mounts = [&options.spec_doc, &options.packages, &options.lint.rpmlintrc_dir]
+            .into_iter()
+            .flatten()
+            .chain(&options.lint.files)
+            .chain(&options.macro_cache)
+            .cloned()
+            .collect();
+        let rpmlint = matches!(options.lint.linter, lint::Linter::Rpmlint);
+        return container::serve(image, args, mounts, rpmlint);
     }
     let (connection, io_threads) = Connection::stdio();
     let params: lsp_types::InitializeParams =
