@@ -334,22 +334,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
-name = "rpmls"
-version = "0.4.1"
-dependencies = [
- "anyhow",
- "cc",
- "glob",
- "lsp-server",
- "lsp-types",
- "serde",
- "serde_json",
- "tree-sitter",
- "tree-sitter-language",
- "url",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -416,6 +400,22 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "specls"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "cc",
+ "glob",
+ "lsp-server",
+ "lsp-types",
+ "serde",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-language",
+ "url",
+]
 
 [[package]]
 name = "stable_deref_trait"

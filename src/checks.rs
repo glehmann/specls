@@ -1,4 +1,4 @@
-//! rpmls's own checks, on what the linters do not see: the syntax errors,
+//! specls's own checks, on what the linters do not see: the syntax errors,
 //! as the spec is typed, the patch files in the spec's directory, whether
 //! the patches are applied, and the macros nothing defines.
 
@@ -11,7 +11,7 @@ use tree_sitter::Node;
 use crate::document::Document;
 use crate::{links, macros};
 
-/// The diagnostics of rpmls's checks, the macros used checked against those
+/// The diagnostics of specls's checks, the macros used checked against those
 /// rpm defines, `rpm_macros`, when known.
 pub fn diagnostics(doc: &Document, rpm_macros: Option<&HashSet<String>>) -> Vec<Diagnostic> {
     let mut found = syntax(doc);
@@ -291,14 +291,14 @@ const RPMBUILD_MACROS: &[&str] = &[
     "specpartsdir",
 ];
 
-/// The text of a spec defining macros in ways rpmls does not follow: other
+/// The text of a spec defining macros in ways specls does not follow: other
 /// files, and Lua or `%{expand:}` code.
 const DYNAMIC_DEFINITIONS: &[&str] =
     &["%include", "%load", "%{load:", "%%define", "%%global", "rpm.define", "macros."];
 
 /// The macros the spec uses that neither it, nor rpm, `known`, nor its tags
 /// define, like a typo in a name, or a macro of a package not installed.
-/// The uses rpmls cannot be sure of are skipped: those under a condition,
+/// The uses specls cannot be sure of are skipped: those under a condition,
 /// like `%{?name}` or in an `%if`, in the arguments of builtins, like
 /// `%{expand:}` and `%{lua:}`, in the changelog, and the short names without
 /// braces, which may be formats rpm leaves alone, like `date +%Y%m%d`.
@@ -349,7 +349,7 @@ fn defined_by_rpmbuild(name: &str) -> bool {
     numbered || bcond || RPMBUILD_MACROS.contains(&name)
 }
 
-/// Whether the use of a macro is one rpmls is sure rpm expands.
+/// Whether the use of a macro is one specls is sure rpm expands.
 fn checked(doc: &Document, occurrence: &macros::Occurrence) -> bool {
     let root = doc.tree.root_node();
     let Some(node) = root.descendant_for_byte_range(occurrence.bytes.start, occurrence.bytes.end)
@@ -391,7 +391,7 @@ fn warning(range: Range, check: &str, details: &str) -> Diagnostic {
         range,
         severity: Some(DiagnosticSeverity::WARNING),
         code: Some(NumberOrString::String(check.to_string())),
-        source: Some("rpmls".to_string()),
+        source: Some("specls".to_string()),
         message: format!("{check} {details}"),
         ..Default::default()
     }
@@ -456,7 +456,7 @@ date +%Y%m%d %SOURCE0 %{_bindir} %make_buidl %{with_tests}
                 (10, "undefined-macro %{make_buidl}".to_string()),
             ]
         );
-        // Nothing when the spec defines macros in ways rpmls does not follow.
+        // Nothing when the spec defines macros in ways specls does not follow.
         assert!(found(&format!("{text}%{{lua: rpm.define('epoch 1')}}\n")).is_empty());
     }
 
@@ -472,7 +472,7 @@ date +%Y%m%d %SOURCE0 %{_bindir} %make_buidl %{with_tests}
 
     #[test]
     fn patches_are_found_declared_and_applied() {
-        let dir = std::env::temp_dir().join(format!("rpmls-checks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("specls-checks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for f in ["a.patch", "b.patch", "stray.patch", "used-by-name.diff", "listed.patch"] {
             std::fs::write(dir.join(f), "").unwrap();

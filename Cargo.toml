@@ -1,10 +1,10 @@
 [package]
-name = "rpmls"
+name = "specls"
 version = "0.4.1"
 edition = "2024"
 description = "A language server for RPM spec files"
 license = "MIT"
-repository = "https://github.com/glehmann/rpmls"
+repository = "https://github.com/glehmann/specls"
 readme = "README.md"
 keywords = ["rpm", "spec", "lsp", "language-server", "rpmlint"]
 categories = ["development-tools", "text-editors"]

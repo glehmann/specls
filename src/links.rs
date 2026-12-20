@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn links_point_to_local_files_and_urls() {
-        let dir = std::env::temp_dir().join(format!("rpmls-links-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("specls-links-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("SPECS")).unwrap();
         std::fs::create_dir_all(dir.join("SOURCES")).unwrap();
         std::fs::write(dir.join("SOURCES/foo-1.0.tar.gz"), "").unwrap();

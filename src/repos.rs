@@ -159,7 +159,7 @@ fn dnf() -> Available {
             Available::parse(&String::from_utf8_lossy(&output.stdout))
         }
         _ => {
-            eprintln!("rpmls: no packages from dnf's cache: run dnf makecache");
+            eprintln!("specls: no packages from dnf's cache: run dnf makecache");
             Available::default()
         }
     }
@@ -187,7 +187,7 @@ pkgconfig\t1:0.29.1-3\tA tool for libraries\t
 
     #[test]
     fn the_file_is_read_again_when_it_changes() {
-        let file = std::env::temp_dir().join(format!("rpmls-packages-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("specls-packages-{}", std::process::id()));
         let mut repos = Repos::new(Some(file.clone()));
         assert!(repos.available().describe("gcc").is_none());
         std::fs::write(&file, "gcc\t15\tcompilers\t\n").unwrap();

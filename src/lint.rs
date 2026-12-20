@@ -130,20 +130,20 @@ pub fn lint_loop(
     let mut files: VecDeque<PathBuf> = VecDeque::new();
     let mut parser = tree_sitter::Parser::new();
     if let Err(e) = parser.set_language(&crate::RPMSPEC.into()) {
-        eprintln!("rpmls: loading the spec grammar: {e}");
+        eprintln!("specls: loading the spec grammar: {e}");
     }
     // The macros rpm defines, for the undefined ones, once asked for.
     let mut rpm_macros: Option<Option<HashSet<String>>> = None;
-    // The linter's findings, then rpmls's own.
+    // The linter's findings, then specls's own.
     let mut run = |uri: &Uri, version: Option<i32>, text: &str| {
         let mut diagnostics = lint(uri, text, config).unwrap_or_else(|e| {
-            eprintln!("rpmls: linting {}: {e:#}", uri.as_str());
+            eprintln!("specls: linting {}: {e:#}", uri.as_str());
             Vec::new()
         });
         let doc = Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
         let rpm_macros = rpm_macros.get_or_insert_with(|| {
             crate::sysmacros::defined_names()
-                .map_err(|e| eprintln!("rpmls: reading rpm's macros: {e:#}"))
+                .map_err(|e| eprintln!("specls: reading rpm's macros: {e:#}"))
                 .ok()
         });
         diagnostics.extend(
@@ -271,7 +271,7 @@ fn rpmcrab(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
 fn rpmlint(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
     let name = path.file_name().ok_or_else(|| anyhow!("no file name"))?.to_string_lossy();
     let spec_dir = path.parent().ok_or_else(|| anyhow!("no directory"))?;
-    let dir = std::env::temp_dir().join(format!("rpmls-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("specls-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     for entry in std::fs::read_dir(spec_dir).into_iter().flatten().flatten() {
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn package_rpmlintrc_follows_those_beside_the_spec() {
-        let dir = std::env::temp_dir().join(format!("rpmls-lint-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("specls-lint-{}", std::process::id()));
         let (pkg, lint) = (dir.join("base/foo"), dir.join("lint"));
         std::fs::create_dir_all(&pkg).unwrap();
         std::fs::create_dir_all(&lint).unwrap();

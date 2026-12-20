@@ -78,13 +78,13 @@ jobs:
         shell: bash
         run: |
           cargo +${{ matrix.rust }} build --target ${{ matrix.target }} --release
-          echo "BIN=$PWD/target/${{ matrix.target }}/release/rpmls" >> $GITHUB_ENV
+          echo "BIN=$PWD/target/${{ matrix.target }}/release/specls" >> $GITHUB_ENV
 
       - name: Determine archive name
         shell: bash
         run: |
           echo "VERSION=$VERSION" >> $GITHUB_ENV
-          echo "ARCHIVE=rpmls-$VERSION-${{ matrix.target }}" >> $GITHUB_ENV
+          echo "ARCHIVE=specls-$VERSION-${{ matrix.target }}" >> $GITHUB_ENV
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
 
@@ -94,7 +94,7 @@ jobs:
         run: |
           mkdir archive
           cp $BIN README.md LICENSE archive/
-          tar czf "$ARCHIVE.tar.gz" -C archive rpmls README.md LICENSE
+          tar czf "$ARCHIVE.tar.gz" -C archive specls README.md LICENSE
           shasum -a 256 "$ARCHIVE.tar.gz" > "$ARCHIVE.tar.gz.sha256"
           echo "ASSET=$ARCHIVE.tar.gz" >> $GITHUB_ENV
           echo "ASSET_SUM=$ARCHIVE.tar.gz.sha256" >> $GITHUB_ENV

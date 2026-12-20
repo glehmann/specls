@@ -1,7 +1,7 @@
 //! The definitions of the macros rpm itself provides, in its macro files.
 //!
 //! rpm is asked for its macro path, so the macros are those of the system
-//! rpmls runs in: the host, or a container of the target distribution. A
+//! specls runs in: the host, or a container of the target distribution. A
 //! container's files are not visible to the editor on the host, so with a
 //! cache directory, shared with the host at the same path, the files are
 //! copied there and the locations point at the copies.
@@ -240,7 +240,7 @@ optflags              : -O2 -g
 
     #[test]
     fn cached_copies_are_read_only_and_refreshed() {
-        let dir = std::env::temp_dir().join(format!("rpmls-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("specls-test-{}", std::process::id()));
         let source = dir.join("src/macros.test");
         fs::create_dir_all(source.parent().unwrap()).unwrap();
         fs::write(&source, "%a 1\n").unwrap();

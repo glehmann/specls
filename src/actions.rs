@@ -238,9 +238,9 @@ fn changelog_date(days: u64) -> String {
 }
 
 /// The command suppressing a finding, of the rpmlintrc and the filter to
-/// add to it: rpmls writes it, rather than the editor, which would leave it
+/// add to it: specls writes it, rather than the editor, which would leave it
 /// in a buffer to save, and lints the specs again.
-pub const SUPPRESS: &str = "rpmls.suppress";
+pub const SUPPRESS: &str = "specls.suppress";
 
 /// Suppress a finding with an `addFilter` in `rpmlintrc`, or else in the
 /// rpmlintrc the linter loads beside the spec: `<spec name>.rpmlintrc`, else
@@ -391,7 +391,7 @@ echo a\u{a0}b\u{a0}c
 
     #[test]
     fn suppress_appends_to_or_creates_the_rpmlintrc() {
-        let dir = std::env::temp_dir().join(format!("rpmls-actions-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("specls-actions-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let uri = links::file_uri(&dir.join("foo.spec")).unwrap();
         let d = Document::new(&mut parser(), uri, 1, "Name: foo\n".into()).unwrap();

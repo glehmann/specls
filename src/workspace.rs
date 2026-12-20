@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn specs_are_found_and_linted_again_with_what_they_depend_on() {
-        let dir = std::env::temp_dir().join(format!("rpmls-workspace-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("specls-workspace-{}", std::process::id()));
         let root = dir.join("project");
         for d in ["base/foo", "base/bar", ".xcraft/build/foo", "lint", "a/b/c/d"] {
             std::fs::create_dir_all(root.join(d)).unwrap();

@@ -1,4 +1,4 @@
-//! rpmls: a language server for RPM spec files.
+//! specls: a language server for RPM spec files.
 //!
 //! Lints the open specs with rpmcrab, or rpmlint, as they are edited,
 //! publishing their findings as diagnostics, and serves the editor features built on their
@@ -64,12 +64,12 @@ unsafe extern "C" {
 /// The rpmspec grammar, built from `grammar/`.
 const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) };
 
-const USAGE: &str = "usage: rpmls [--macro-cache DIR] [--spec-doc FILE]
-             [--linter rpmcrab|rpmlint] [--rpmlint-config PATH]...
-             [--rpmlintrc-dir DIR] [--packages FILE]
+const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
+              [--linter rpmcrab|rpmlint] [--rpmlint-config PATH]...
+              [--rpmlintrc-dir DIR] [--packages FILE]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
-                     to DIR, at their full path: when rpmls runs in a
+                     to DIR, at their full path: when specls runs in a
                      container, DIR is a directory shared with the host at
                      the same path, so the editor can open them
   --spec-doc FILE    rpm's spec manual (spec.md) for hover, when it is not
@@ -189,12 +189,12 @@ fn main() -> Result<()> {
         let options =
             lsp_types::DidChangeWatchedFilesRegistrationOptions { watchers: workspace.watchers() };
         let registration = lsp_types::Registration {
-            id: "rpmls-watch".into(),
+            id: "specls-watch".into(),
             method: DidChangeWatchedFiles::METHOD.into(),
             register_options: Some(serde_json::to_value(options)?),
         };
         let params = lsp_types::RegistrationParams { registrations: vec![registration] };
-        let id = RequestId::from("rpmls-watch".to_string());
+        let id = RequestId::from("specls-watch".to_string());
         connection
             .sender
             .send(Request::new(id, RegisterCapability::METHOD.into(), params).into())?;
@@ -210,7 +210,7 @@ fn main() -> Result<()> {
             }
             Message::Notification(notification) => {
                 if let Err(e) = server.notify(notification) {
-                    eprintln!("rpmls: {e:#}");
+                    eprintln!("specls: {e:#}");
                 }
             }
             Message::Response(_) => {}
@@ -578,7 +578,7 @@ impl Server {
                 }
                 // rpm's macros, loaded before borrowing the document.
                 if let Err(e) = s.system_macros() {
-                    eprintln!("rpmls: loading rpm's macros: {e:#}");
+                    eprintln!("specls: loading rpm's macros: {e:#}");
                 }
                 let system = s.system_macros.as_ref();
                 let doc = s.doc(&p.text_document.uri)?;
