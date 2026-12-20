@@ -1,6 +1,6 @@
 //! specls: a language server for RPM spec files.
 //!
-//! Lints the open specs with rpmcrab, or rpmlint, as they are edited,
+//! Lints the open specs with rpmlint, or rpmcrab, as they are edited,
 //! publishing their findings as diagnostics, and serves the editor features built on their
 //! syntax tree.
 
@@ -66,7 +66,7 @@ unsafe extern "C" {
 const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) };
 
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
-              [--linter rpmcrab|rpmlint] [--rpmlint-config PATH]...
+              [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
               [--rpmlintrc-dir DIR] [--packages FILE]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
@@ -76,18 +76,19 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
   --spec-doc FILE    rpm's spec manual (spec.md) for hover, when it is not
                      installed, as in containers installed without
                      documentation
-  --linter rpmcrab|rpmlint
-                     the linter, rpmcrab by default; rpmlint has rpm parse
-                     the spec, which runs its shell and Lua code as it is
-                     typed: in a container only, without network nor write
-                     access to the project
+  --linter rpmlint|rpmcrab
+                     the linter, rpmlint by default; rpmlint has rpm parse
+                     the specs, which runs their shell and Lua code as they
+                     are typed: for specs that are not trusted, use rpmcrab,
+                     or a container without network nor write access to the
+                     project
   --rpmlint-config PATH
                      an rpmlint configuration file or directory of them,
-                     for rpmcrab
+                     for the linter
   --rpmlintrc-dir DIR
                      a directory of the filters of each package, as
                      <package>.rpmlintrc, the package named after the
-                     directory of its spec: rpmcrab loads it after the
+                     directory of its spec: the linter loads it after the
                      rpmlintrc files beside the spec, and the suppressed
                      findings go there
   --packages FILE    the packages of the repositories, to complete and
@@ -294,7 +295,7 @@ struct Server {
     lint_config: Arc<lint::Config>,
     /// The latest diagnostics of each document, kept by the lint thread.
     diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
-    /// rpmcrab's explanation of each check, once asked for.
+    /// The linter's explanation of each check, once asked for.
     explanations: HashMap<String, Option<String>>,
     workspace: Workspace,
     /// What the specs on disk hold, read once until they change.

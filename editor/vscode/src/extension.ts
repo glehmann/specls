@@ -13,7 +13,11 @@ function server(context: ExtensionContext): ServerOptions {
   return { command, args: config.get<string[]>("args", []) };
 }
 
+/** Start the server, in a trusted workspace only: its settings give the command, and rpmlint runs its specs' code. */
 async function start(context: ExtensionContext): Promise<void> {
+  if (!workspace.isTrusted) {
+    return;
+  }
   const options = server(context);
   client = new LanguageClient("specls", "specls", options, {
     documentSelector: [{ scheme: "file", language: "rpmspec" }],
@@ -44,6 +48,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
         void restart(context);
       }
     }),
+    workspace.onDidGrantWorkspaceTrust(() => restart(context)),
   );
   await start(context);
 }

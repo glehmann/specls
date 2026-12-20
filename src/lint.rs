@@ -1,4 +1,4 @@
-//! Linting with rpmcrab, or rpmlint, on a background thread.
+//! Linting with rpmlint, or rpmcrab, on a background thread.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
@@ -72,12 +72,12 @@ impl Config {
 
 #[derive(Default, PartialEq, Clone, Copy)]
 pub enum Linter {
-    /// Fast, and safe on a buffer being typed: the spec is not parsed by rpm.
+    /// rpm parses the spec, which runs its shell and Lua code as it is
+    /// typed: on trusted specs, or in a container.
     #[default]
-    Rpmcrab,
-    /// rpm parses the spec, which runs its shell and Lua code: in a
-    /// container only, without network nor write access to the project.
     Rpmlint,
+    /// Fast, and safe on any spec: rpm does not parse it.
+    Rpmcrab,
 }
 
 impl Linter {
@@ -390,9 +390,9 @@ mod tests {
         std::fs::remove_file(lint.join("foo.rpmlintrc")).unwrap();
         assert_eq!(config.args(&spec)[3..], beside.concat());
         // rpmcrab finds them on its own, rpmlint lints a copy elsewhere.
-        assert_eq!(Config::default().args(&spec).len(), 1);
-        config = Config { linter: Linter::Rpmlint, ..Default::default() };
-        assert_eq!(config.args(&spec)[1..], beside.concat());
+        assert_eq!(Config::default().args(&spec)[1..], beside.concat());
+        config = Config { linter: Linter::Rpmcrab, ..Default::default() };
+        assert_eq!(config.args(&spec).len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

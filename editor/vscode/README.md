@@ -3,8 +3,9 @@
 RPM spec files in VS Code, with [specls](https://github.com/glehmann/specls),
 a language server for them:
 
-- the findings of [rpmcrab](https://github.com/plusky/rpmcrab) or
-  [rpmlint](https://github.com/rpm-software-management/rpmlint) as you type,
+- the findings of
+  [rpmlint](https://github.com/rpm-software-management/rpmlint) or
+  [rpmcrab](https://github.com/plusky/rpmcrab) as you type,
   with fixes, and specls' own checks, like undefined macros or missing
   patches;
 - completion of the tags, macros, architectures and package names of the
@@ -18,15 +19,15 @@ The extension includes the specls binary for Linux, on x86_64 and arm64, glibc
 or musl. On macOS and Windows, open the specs of a Linux machine, a container
 or WSL with VS Code's remote development: the extension runs there.
 
-specls needs `rpm` for the macros, and a linter: `rpmcrab` by default, or
-`rpmlint`.
+specls needs `rpm` for the macros, and a linter: `rpmlint` by default, or
+`rpmcrab`.
 
 ## Settings
 
 - `specls.server.path`: the command running the server, `specls`, or a
   command running it. By default, the binary of the extension, else `specls`
   from the `PATH`.
-- `specls.server.args`: its arguments, like `["--linter", "rpmlint"]`: see
+- `specls.server.args`: its arguments, like `["--linter", "rpmcrab"]`: see
   [its options](https://github.com/glehmann/specls#options).
 - `specls.trace.server`: log the messages with the server, in the specls
   output.
@@ -45,5 +46,6 @@ specls in its lint image, with its own code actions. In the project's
 }
 ```
 
-VS Code runs the server command of a workspace's settings only once you trust
-the workspace.
+The server starts only once you trust the workspace: rpmlint has rpm parse its
+specs, which runs their shell and Lua code. Until then, the extension only
+highlights the specs.

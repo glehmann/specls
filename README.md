@@ -7,12 +7,14 @@
   </picture>
 </p>
 
-A language server for RPM spec files: the findings of [rpmcrab](https://github.com/plusky/rpmcrab) or
-[rpmlint](https://github.com/rpm-software-management/rpmlint) as the spec is typed, and the editor features of a syntax
-tree, from [tree-sitter-rpmspec](https://gitlab.com/cryptomilk/tree-sitter-rpmspec).
+A language server for RPM spec files: the findings of
+[rpmlint](https://github.com/rpm-software-management/rpmlint) or [rpmcrab](https://github.com/plusky/rpmcrab) as the
+spec is typed, and the editor features of a syntax tree, from
+[tree-sitter-rpmspec](https://gitlab.com/cryptomilk/tree-sitter-rpmspec).
 
-specls never asks rpm to expand the spec, which would run its shell and Lua code: what it shows of the macros comes from
-their definitions. Only rpmlint, when chosen, has rpm parse the spec.
+specls itself never asks rpm to expand the spec, which would run its shell and Lua code: what it shows of the macros
+comes from their definitions. But rpmlint, the default linter, has rpm parse the specs, those of the workspace included.
+For specs you don't trust, use `--linter rpmcrab`, or a container.
 
 ## Features
 
@@ -23,11 +25,11 @@ their definitions. Only rpmlint, when chosen, has rpm parse the spec.
     after the open specs.
   - Linted again when the editor reports a change of a spec, of an rpmlintrc file, or of the configuration, even out of
     the editor, like a `git checkout`, when it watches the files, like Helix.
-  - rpmcrab, the default, reads the buffer from its stdin, without having rpm parse it (`--no-spec-parse`): about 0.06 s
-    a spec.
-  - rpmlint (`--linter rpmlint`) lints a copy of the buffer, in a directory linking to the other files of the spec's,
-    for `%include %{SOURCE1}`: about 0.2 s. rpm parses it, running its code as it is typed, so run it in a container,
-    without network nor write access to the project.
+  - rpmlint, the default, lints a copy of the buffer, in a directory linking to the other files of the spec's, for
+    `%include %{SOURCE1}`: about 0.2 s a spec. rpm parses it, running its code as it is typed: for specs you don't
+    trust, run it in a container, without network nor write access to the project.
+  - rpmcrab (`--linter rpmcrab`) reads the buffer from its stdin, without having rpm parse it (`--no-spec-parse`): about
+    0.06 s.
   - The rpmlintrc files beside the spec, and the configuration and filters of the project, with `--rpmlint-config` and
     `--rpmlintrc-dir`.
 
@@ -130,7 +132,7 @@ their definitions. Only rpmlint, when chosen, has rpm parse the spec.
 ## Options
 
 ```
-specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmcrab|rpmlint]
+specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
        [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE]
 ```
 
@@ -138,7 +140,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmcrab|rpmlint]
   a container, `DIR` is a directory shared with the host at the same path, for the editor to open them.
 - `--spec-doc FILE`: rpm's manual, `spec.md`, when it is not installed, as in containers installed without
   documentation.
-- `--linter rpmcrab|rpmlint`: the linter, rpmcrab by default.
+- `--linter rpmlint|rpmcrab`: the linter, rpmlint by default.
 - `--rpmlint-config PATH`: a configuration file of the linter, or a directory of them (`-c`).
 - `--rpmlintrc-dir DIR`: a directory of the filters of each package, `<package>.rpmlintrc`, the package named after the
   directory of its spec, loaded after the rpmlintrc files beside the spec. The suppressed findings go there.
@@ -197,4 +199,4 @@ A static binary, to run in containers of any distribution:
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-At run time, specls needs `rpm`, for the macro files, and the linter: `rpmcrab` or `rpmlint`.
+At run time, specls needs `rpm`, for the macro files, and the linter: `rpmlint`, or `rpmcrab` with `--linter rpmcrab`.
