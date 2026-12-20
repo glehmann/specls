@@ -126,8 +126,8 @@ enum TokenType {
  * the same content for each nested conditional.
  */
 struct Scanner {
-    bool lookahead_cache_valid; /**< Whether cached result is valid */
-    bool lookahead_has_section; /**< Cached result: found section keyword? */
+    bool lookahead_cache_valid;   /**< Whether cached result is valid */
+    bool lookahead_has_section;   /**< Cached result: found section keyword? */
     bool lookahead_section_first; /**< Cached result: body starts with one? */
 };
 
@@ -166,7 +166,6 @@ static const char *const KEYWORDS[] = {
     "error",
     "expand",
     "getenv",
-    "getncpus",
     "len",
     "lower",
     "macrobody",
@@ -175,7 +174,6 @@ static const char *const KEYWORDS[] = {
     "shescape",
     "shrink",
     "upper",
-    "verbose",
     "warn",
     /* Builtin path macros */
     "basename",
@@ -191,11 +189,10 @@ static const char *const KEYWORDS[] = {
     "gsub",
     "sub",
     "rep",
-    /* Builtin standalone macros */
+    /* Builtin standalone macros
+     * dump, trace, rpmversion, getncpus and verbose are left out on purpose:
+     * they work without arguments, so %dump on its own is a simple macro */
     "dnl",
-    "dump",
-    "rpmversion",
-    "trace",
     /* Other builtins */
     "expr",
     "lua",
@@ -784,7 +781,8 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
  */
 static bool conditional_body_has_section(TSLexer *lexer, bool *section_first)
 {
-    return conditional_body_has_keyword(lexer, is_section_keyword,
+    return conditional_body_has_keyword(lexer,
+                                        is_section_keyword,
                                         section_first);
 }
 
@@ -805,7 +803,8 @@ static bool is_non_files_section_keyword(const char *str, size_t len)
  */
 static bool conditional_body_has_non_files_section(TSLexer *lexer)
 {
-    return conditional_body_has_keyword(lexer, is_non_files_section_keyword,
+    return conditional_body_has_keyword(lexer,
+                                        is_non_files_section_keyword,
                                         NULL);
 }
 
@@ -967,8 +966,9 @@ static bool conditional_body_has_section_cached(struct Scanner *scanner,
                                                 bool *section_first)
 {
     if (!scanner->lookahead_cache_valid) {
-        scanner->lookahead_has_section = conditional_body_has_section(
-            lexer, &scanner->lookahead_section_first);
+        scanner->lookahead_has_section =
+            conditional_body_has_section(lexer,
+                                         &scanner->lookahead_section_first);
         scanner->lookahead_cache_valid = true;
     }
     *section_first = scanner->lookahead_section_first;
