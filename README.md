@@ -47,6 +47,17 @@ when chosen, has rpm parse the spec.
   A code action declares the patch files not declared, with the next
   numbers, after the last `Patch` tag, and the patch files not named yet
   complete after a `Patch` tag.
+- **Undefined macros** (`undefined-macro`), of rpmls itself: the macros the
+  spec uses that neither it, its tags, rpmbuild, nor rpm's macro table
+  (`rpm --showrc`) define, like a typo in a name. The uses rpmls cannot be
+  sure of are skipped: under a condition, like `%{?name}` or in an `%if`, in
+  the arguments of builtins, like `%{expand:}` and `%{lua:}`, in the
+  changelog, the names of three letters or fewer without braces, which may
+  be formats rpm leaves alone, like `date +%Y%m%d`, and the whole spec when
+  it defines macros in other files or with code, like `%include` or
+  `rpm.define()`. The macros are those of the system rpmls runs in, so the
+  macros of packages not installed, or given to `rpmbuild` with `--define`,
+  are reported too.
 - **Hover**:
   - the linter's explanation of the findings on the line (`--explain`);
   - rpm's manual (`spec.md`) for tags, sections, scriptlets, conditionals and

@@ -49,8 +49,11 @@ fn occurrence(doc: &Document, node: Node) -> Option<Occurrence> {
     let field = |name| parent.child_by_field_name(name) == Some(node);
     let (definition, bytes) = match (node.kind(), parent.kind()) {
         ("identifier", "macro_definition") if field("name") => (true, node.byte_range()),
-        ("identifier", "macro_undefinition" | "macro_parametric_expansion") if field("name") => {
-            (false, node.byte_range())
+        ("identifier", "macro_undefinition") if field("name") => (false, node.byte_range()),
+        // Its name starts with the `%`, as in `%bcond_with tests`.
+        ("identifier", "macro_parametric_expansion") if field("name") => {
+            let start = node.start_byte();
+            (false, start + usize::from(doc.text[start..].starts_with('%'))..node.end_byte())
         }
         ("identifier", "conditional_expansion") if field("condition") => (false, node.byte_range()),
         // %{name} and %{name args}: the name is the first child after `%{`.
@@ -285,6 +288,9 @@ Requires: %{srcname}-x
         assert_eq!(srcname.iter().filter(|(.., def)| *def).count(), 1);
         assert!(found.contains(&("with_x".into(), "with_x".into(), true)));
         assert!(found.contains(&("make_build".into(), "make_build".into(), false)));
+        // A call with arguments, without the `%` its name node starts with.
+        let d = doc("%bcond_with tests\n");
+        assert_eq!(names(&d), [("bcond_with".into(), "bcond_with".into(), false)]);
     }
 
     #[test]

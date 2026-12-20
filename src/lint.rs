@@ -132,6 +132,8 @@ pub fn lint_loop(
     if let Err(e) = parser.set_language(&crate::RPMSPEC.into()) {
         eprintln!("rpmls: loading the spec grammar: {e}");
     }
+    // The macros rpm defines, for the undefined ones, once asked for.
+    let mut rpm_macros: Option<Option<HashSet<String>>> = None;
     // The linter's findings, then rpmls's own.
     let mut run = |uri: &Uri, version: Option<i32>, text: &str| {
         let mut diagnostics = lint(uri, text, config).unwrap_or_else(|e| {
@@ -139,7 +141,14 @@ pub fn lint_loop(
             Vec::new()
         });
         let doc = Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
-        diagnostics.extend(doc.iter().flat_map(crate::checks::diagnostics));
+        let rpm_macros = rpm_macros.get_or_insert_with(|| {
+            crate::sysmacros::defined_names()
+                .map_err(|e| eprintln!("rpmls: reading rpm's macros: {e:#}"))
+                .ok()
+        });
+        diagnostics.extend(
+            doc.iter().flat_map(|doc| crate::checks::diagnostics(doc, rpm_macros.as_ref())),
+        );
         publish(uri.clone(), version, diagnostics);
     };
     loop {

@@ -6,7 +6,7 @@
 //! cache directory, shared with the host at the same path, the files are
 //! copied there and the locations point at the copies.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -82,6 +82,37 @@ fn macro_files() -> Result<Vec<PathBuf>> {
         files.extend(matches.into_iter().filter(|p| p.is_file()));
     }
     Ok(files)
+}
+
+/// The names of all the macros rpm defines, from the macro table of
+/// `rpm --showrc`: those of its files, its builtins, like `%{expand:}`, and
+/// those it defines when it starts, like `%{optflags}`.
+pub fn defined_names() -> Result<HashSet<String>> {
+    Ok(showrc_names(&rpm(&["--showrc"])?))
+}
+
+/// The names of the macro table of `rpm --showrc`, its lines like
+/// `-13: _bindir\t%{_exec_prefix}/bin`, `-20: expand\t<builtin>` or
+/// `-13: py_setup(n:)\t…`, but the lines continuing a value.
+fn showrc_names(showrc: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut continued = false;
+    for line in showrc.lines() {
+        let continues = continued;
+        continued = line.ends_with('\\');
+        let Some((level, rest)) = line.split_once([':', '=']).filter(|_| !continues) else {
+            continue;
+        };
+        let Some(rest) = rest.strip_prefix(' ').filter(|_| level.trim().parse::<i32>().is_ok())
+        else {
+            continue;
+        };
+        let name = &rest[..rest.find(['\t', ' ', '(']).unwrap_or(rest.len())];
+        if !name.is_empty() {
+            names.insert(name.to_string());
+        }
+    }
+    names
 }
 
 fn rpm(args: &[&str]) -> Result<String> {
@@ -178,6 +209,26 @@ mod tests {
                 ("indented".to_string(), 6),
             ]
         );
+    }
+
+    #[test]
+    fn showrc_names_are_those_of_the_macro_table() {
+        let showrc = "\
+build arch            : x86_64
+optflags              : -O2 -g
+========================
+-20: expand\t<builtin>
+-13= _bindir\t%{_exec_prefix}/bin
+-13: py_setup(n:)\t%{expand:\\
+  1: not a macro\\
+  RPM_EC=$?
+-11: optflags\t-O2
+  0: global\tlevel zero
+======================== 4 active 0 empty
+";
+        let mut names: Vec<String> = showrc_names(showrc).into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["_bindir", "expand", "global", "optflags", "py_setup"]);
     }
 
     #[test]

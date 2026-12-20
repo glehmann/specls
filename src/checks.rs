@@ -1,19 +1,22 @@
 //! rpmls's own checks, on what the linters do not see: the syntax errors,
-//! as the spec is typed, the patch files in the spec's directory, and
-//! whether the patches are applied.
+//! as the spec is typed, the patch files in the spec's directory, whether
+//! the patches are applied, and the macros nothing defines.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Range};
 use tree_sitter::Node;
 
 use crate::document::Document;
-use crate::links;
+use crate::{links, macros};
 
-pub fn diagnostics(doc: &Document) -> Vec<Diagnostic> {
+/// The diagnostics of rpmls's checks, the macros used checked against those
+/// rpm defines, `rpm_macros`, when known.
+pub fn diagnostics(doc: &Document, rpm_macros: Option<&HashSet<String>>) -> Vec<Diagnostic> {
     let mut found = syntax(doc);
     found.extend(patches(doc));
+    found.extend(rpm_macros.map(|known| undefined_macros(doc, known)).unwrap_or_default());
     found
 }
 
@@ -269,6 +272,120 @@ fn applied_by(line: &str) -> Vec<u32> {
     numbers
 }
 
+/// The macros rpmbuild defines as it parses the spec, which `rpm --showrc`
+/// does not list, from rpm's `build/` sources.
+const RPMBUILD_MACROS: &[&str] = &[
+    "_builddir",
+    "_buildrootdir",
+    "_docdir",
+    "_enable_debug_packages",
+    "_licensedir",
+    "_top_builddir",
+    "__file_lineno",
+    "__file_name",
+    "builddir",
+    "buildroot",
+    "buildsubdir",
+    "patch",
+    "setup",
+    "specpartsdir",
+];
+
+/// The text of a spec defining macros in ways rpmls does not follow: other
+/// files, and Lua or `%{expand:}` code.
+const DYNAMIC_DEFINITIONS: &[&str] =
+    &["%include", "%load", "%{load:", "%%define", "%%global", "rpm.define", "macros."];
+
+/// The macros the spec uses that neither it, nor rpm, `known`, nor its tags
+/// define, like a typo in a name, or a macro of a package not installed.
+/// The uses rpmls cannot be sure of are skipped: those under a condition,
+/// like `%{?name}` or in an `%if`, in the arguments of builtins, like
+/// `%{expand:}` and `%{lua:}`, in the changelog, and the short names without
+/// braces, which may be formats rpm leaves alone, like `date +%Y%m%d`.
+fn undefined_macros(doc: &Document, known: &HashSet<String>) -> Vec<Diagnostic> {
+    if DYNAMIC_DEFINITIONS.iter().any(|text| doc.text.contains(text)) {
+        return Vec::new();
+    }
+    let occurrences = macros::occurrences(doc);
+    let mut defined: HashSet<String> =
+        occurrences.iter().filter(|o| o.definition).map(|o| o.name.clone()).collect();
+    for tag in tag_names(doc).into_iter().filter(|t| links::TAG_MACROS.contains(&t.as_str())) {
+        defined.insert(tag.to_uppercase());
+        defined.insert(tag);
+    }
+    occurrences
+        .iter()
+        .filter(|o| !o.definition && !defined.contains(&o.name) && !known.contains(&o.name))
+        .filter(|o| !defined_by_rpmbuild(&o.name) && checked(doc, o))
+        .map(|o| warning(doc.range(o.bytes.clone()), UNDEFINED_MACRO, &format!("%{{{}}}", o.name)))
+        .collect()
+}
+
+pub const UNDEFINED_MACRO: &str = "undefined-macro";
+
+/// The tags of the spec, in lowercase, like `version`: from its lines, like
+/// rpm, rather than from its syntax tree, where an error may hide them.
+fn tag_names(doc: &Document) -> Vec<String> {
+    doc.text
+        .lines()
+        .filter_map(|line| {
+            let (tag, _) = line.split_once(':')?;
+            let tag = tag.split_once('(').map_or(tag, |(tag, _)| tag).trim_end();
+            let alphanumeric = tag.chars().all(|c| c.is_ascii_alphanumeric());
+            (alphanumeric && tag.starts_with(|c: char| c.is_ascii_alphabetic()))
+                .then(|| tag.to_lowercase())
+        })
+        .collect()
+}
+
+/// The macros rpmbuild defines, like `%{buildroot}`, `%{SOURCE1}` or the
+/// `%{with_x}` of `%bcond`, which only some builds define.
+fn defined_by_rpmbuild(name: &str) -> bool {
+    let numbered = ["SOURCEURL", "PATCHURL", "SOURCE", "PATCH"].iter().any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    let bcond = ["with_", "without_", "_with_", "_without_"].iter().any(|p| name.starts_with(p));
+    numbered || bcond || RPMBUILD_MACROS.contains(&name)
+}
+
+/// Whether the use of a macro is one rpmls is sure rpm expands.
+fn checked(doc: &Document, occurrence: &macros::Occurrence) -> bool {
+    let root = doc.tree.root_node();
+    let Some(node) = root.descendant_for_byte_range(occurrence.bytes.start, occurrence.bytes.end)
+    else {
+        return false;
+    };
+    let braced =
+        node.kind() == "identifier" && node.parent().is_some_and(|p| p.kind() == "macro_expansion");
+    if !braced && occurrence.name.len() < 4 {
+        return false;
+    }
+    let mut ancestor = Some(node);
+    while let Some(node) = ancestor {
+        if node.is_error() {
+            return false;
+        }
+        let builtin = || {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor).any(|c| c.kind() == "builtin")
+        };
+        match node.kind() {
+            "macro_undefinition"
+            | "negated_macro"
+            | "conditional_expansion"
+            | "if_statement"
+            | "ifarch_statement"
+            | "ifos_statement"
+            | "changelog" => return false,
+            "macro_expansion" if builtin() => return false,
+            _ => {}
+        }
+        ancestor = node.parent();
+    }
+    true
+}
+
 fn warning(range: Range, check: &str, details: &str) -> Diagnostic {
     Diagnostic {
         range,
@@ -297,6 +414,50 @@ mod tests {
         );
         assert_eq!(found("Name: x\nVersion: %{x\n%description\nd\n")[0].0, 1);
         assert!(found("Name: x\n%if 1\nRequires: y\n%endif\n").is_empty());
+    }
+
+    #[test]
+    fn undefined_macros_are_those_nothing_defines() {
+        let text = "\
+%global srcname foo
+Name: %{srcname}
+Version: 1
+Release: 1%{?dist}
+Source0: a.tgz
+%description
+%{name} %{VERSION} %{epoch} %{typo_macro} %{expand:%{bar}} %{lua: print(\"%{baz}\")}
+%{?with_x:%{qux}} %{defined zap} %{S:1}
+%prep
+%setup -q -n %{buildsubdir}
+date +%Y%m%d %SOURCE0 %{_bindir} %make_buidl %{with_tests}
+%if 0%{?fedora}
+%{fedonly}
+%endif
+%define foo() %{-n*} %1 %{1} %*
+%undefine nothere
+%changelog
+* Mon Jan 01 2024 A <a@b> - 1-1
+- %{inchangelog}
+";
+        let known: HashSet<String> =
+            ["_bindir", "defined", "expand", "lua"].into_iter().map(String::from).collect();
+        let found = |text: &str| -> Vec<(u32, String)> {
+            let d = crate::document::tests::doc(text);
+            undefined_macros(&d, &known)
+                .into_iter()
+                .map(|d| (d.range.start.line, d.message))
+                .collect()
+        };
+        assert_eq!(
+            found(text),
+            [
+                (6, "undefined-macro %{epoch}".to_string()),
+                (6, "undefined-macro %{typo_macro}".to_string()),
+                (10, "undefined-macro %{make_buidl}".to_string()),
+            ]
+        );
+        // Nothing when the spec defines macros in ways rpmls does not follow.
+        assert!(found(&format!("{text}%{{lua: rpm.define('epoch 1')}}\n")).is_empty());
     }
 
     #[test]
@@ -334,7 +495,7 @@ git am %{PATCH2}
         std::fs::write(dir.join("foo.spec"), text).unwrap();
         let d = Document::new(&mut parser(), uri.clone(), 1, text.into()).unwrap();
         let found: Vec<(u32, String)> =
-            diagnostics(&d).into_iter().map(|d| (d.range.start.line, d.message)).collect();
+            diagnostics(&d, None).into_iter().map(|d| (d.range.start.line, d.message)).collect();
         assert_eq!(
             found,
             [
@@ -359,7 +520,7 @@ git am %{PATCH2}
         // All applied by %autosetup, and unknown sources tell nothing of the files.
         let text = "Name: foo\nSource0: %{url}/foo.tgz\nPatch0: a.patch\n%prep\n%autosetup -p1\n";
         let d = Document::new(&mut parser(), uri, 1, text.into()).unwrap();
-        assert!(diagnostics(&d).is_empty());
+        assert!(diagnostics(&d, None).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
