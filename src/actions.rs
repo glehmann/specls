@@ -1,5 +1,5 @@
-//! Code actions: add a changelog entry, and suppress a finding in the
-//! rpmlintrc.
+//! Code actions: fix or suppress a finding of the linter, declare the patch
+//! files, and add a changelog entry.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -24,7 +24,8 @@ pub fn actions(
 ) -> Vec<CodeActionOrCommand> {
     let mut actions: Vec<CodeActionOrCommand> = diagnostics
         .iter()
-        .filter_map(|d| suppress(doc, d, rpmlintrc))
+        .filter_map(|d| fix(doc, d))
+        .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
     actions.extend(declare_patches(doc).map(CodeActionOrCommand::CodeAction));
@@ -32,6 +33,101 @@ pub fn actions(
         changelog_entry(doc, &today(), &packager(doc)).map(CodeActionOrCommand::CodeAction),
     );
     actions
+}
+
+/// Fix a finding of the linter, on its line, when the line still holds what
+/// it is about: the findings come after the changes of the buffer.
+fn fix(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
+    if !matches!(diagnostic.source.as_deref(), Some("rpmcrab" | "rpmlint")) {
+        return None;
+    }
+    let Some(NumberOrString::String(check)) = &diagnostic.code else { return None };
+    let details = diagnostic.message.strip_prefix(check.as_str()).unwrap_or_default().trim();
+    let line = doc.line(diagnostic.range.start.line as usize);
+    let (title, edits) = match check.as_str() {
+        "macro-in-%changelog" | "macro-in-comment" if details.starts_with('%') => {
+            let edits = unescaped(line, details).into_iter().map(|i| (i..i, "%".into())).collect();
+            (format!("Escape {details} as %{details}"), edits)
+        }
+        "setup-not-quiet" => {
+            let end = line.find("%setup")? + "%setup".len();
+            ("Add -q to %setup".into(), vec![(end..end, " -q".into())])
+        }
+        "patch-macro-old-format" => ("Write %patch -P N".into(), old_patches(line)),
+        "deprecated-grep" => {
+            ("Replace egrep and fgrep with grep -E and grep -F".into(), greps(line))
+        }
+        "buildprereq-use" => {
+            let start = line.len() - line.trim_start().len();
+            let name = line[start..].get(.."BuildPrereq".len())?;
+            let tag = name.eq_ignore_ascii_case("BuildPrereq")
+                && line[start + name.len()..].trim_start().starts_with(':');
+            let edits = tag.then(|| (start..start + name.len(), "BuildRequires".into()));
+            ("Replace BuildPrereq with BuildRequires".into(), edits.into_iter().collect())
+        }
+        "non-break-space" => {
+            let edits = line.match_indices('\u{a0}').map(|(i, s)| (i..i + s.len(), " ".into()));
+            ("Replace the non-breaking spaces with spaces".into(), edits.collect())
+        }
+        _ => return None,
+    };
+    if edits.is_empty() {
+        return None;
+    }
+    let start = doc.offset(Position::new(diagnostic.range.start.line, 0));
+    let edits: Vec<TextEdit> = edits
+        .into_iter()
+        .map(|(bytes, text): (std::ops::Range<usize>, String)| {
+            TextEdit::new(doc.range(start + bytes.start..start + bytes.end), text)
+        })
+        .collect();
+    Some(CodeAction {
+        title,
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
+        is_preferred: Some(true),
+        ..Default::default()
+    })
+}
+
+/// Where `token`, a macro like `%foo`, starts in `line`, unless a `%`
+/// escapes it, like in `%%foo`.
+fn unescaped(line: &str, token: &str) -> Vec<usize> {
+    line.match_indices(token)
+        .map(|(i, _)| i)
+        .filter(|&i| line[..i].chars().rev().take_while(|&c| c == '%').count() % 2 == 0)
+        .collect()
+}
+
+/// The edits writing the `%patchN` of `line` as `%patch -P N`.
+fn old_patches(line: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    line.match_indices("%patch")
+        .filter_map(|(i, _)| {
+            let start = i + "%patch".len();
+            let digits = line[start..].bytes().take_while(u8::is_ascii_digit).count();
+            let end = start + digits;
+            let word_end =
+                !line[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            (digits > 0 && word_end).then(|| (start..end, format!(" -P {}", &line[start..end])))
+        })
+        .collect()
+}
+
+/// The edits replacing the commands `egrep` and `fgrep` of `line` with
+/// `grep -E` and `grep -F`.
+fn greps(line: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    [("egrep", "grep -E"), ("fgrep", "grep -F")]
+        .into_iter()
+        .flat_map(|(old, new)| {
+            line.match_indices(old)
+                .filter(move |&(i, _)| {
+                    !line[..i].ends_with(word) && !line[i + old.len()..].starts_with(word)
+                })
+                .map(move |(i, _)| (i..i + old.len(), new.to_string()))
+        })
+        .collect()
 }
 
 /// Declare the patch files of the spec's directory it does not name, with
@@ -204,6 +300,67 @@ fn regex_escape(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::document::tests::{doc, parser};
+
+    /// The line `line` of `text` once the fix of the finding `check` on it,
+    /// with `details`, is applied, or `None` when there is no fix.
+    fn fixed(text: &str, line: u32, check: &str, details: &str) -> Option<String> {
+        let d = doc(text);
+        let diagnostic = Diagnostic {
+            range: Range::new(Position::new(line, 0), Position::new(line, 0)),
+            source: Some("rpmcrab".into()),
+            code: Some(NumberOrString::String(check.into())),
+            message: format!("{check} {details}"),
+            ..Default::default()
+        };
+        let action = fix(&d, &diagnostic)?;
+        let mut edits = action.edit.unwrap().changes.unwrap().remove(&d.uri).unwrap();
+        edits.sort_by_key(|e| std::cmp::Reverse(e.range.start));
+        let mut text = d.text.clone();
+        for e in edits {
+            text.replace_range(d.offset(e.range.start)..d.offset(e.range.end), &e.new_text);
+        }
+        Some(text.lines().nth(line as usize).unwrap().to_string())
+    }
+
+    #[test]
+    fn findings_are_fixed_on_their_lines() {
+        let text = "\
+Name: foo
+BuildPrereq: make
+# Built with %foo, not %%foo or %foo_bar
+%prep
+%setup -n foo
+%patch0 -p1
+%patch12
+%patch -P 3
+egrep x | fgrep y; /usr/bin/egrep z; pgrep w; egrep-like
+echo a\u{a0}b\u{a0}c
+%changelog
+* Mon Jan 01 2024 A <a@b> - 1-1
+- Use %{name} and %{name}
+";
+        let fixed = |line, check, details| fixed(text, line, check, details);
+        assert_eq!(fixed(1, "buildprereq-use", "make").as_deref(), Some("BuildRequires: make"));
+        assert_eq!(
+            fixed(2, "macro-in-comment", "%foo").as_deref(),
+            Some("# Built with %%foo, not %%foo or %%foo_bar")
+        );
+        assert_eq!(fixed(4, "setup-not-quiet", "").as_deref(), Some("%setup -q -n foo"));
+        assert_eq!(fixed(5, "patch-macro-old-format", "").as_deref(), Some("%patch -P 0 -p1"));
+        assert_eq!(fixed(6, "patch-macro-old-format", "").as_deref(), Some("%patch -P 12"));
+        assert_eq!(
+            fixed(8, "deprecated-grep", "['egrep', 'fgrep']").as_deref(),
+            Some("grep -E x | grep -F y; /usr/bin/grep -E z; pgrep w; egrep-like")
+        );
+        assert_eq!(fixed(9, "non-break-space", "line 10, char 6").as_deref(), Some("echo a b c"));
+        assert_eq!(
+            fixed(12, "macro-in-%changelog", "%{name}").as_deref(),
+            Some("- Use %%{name} and %%{name}")
+        );
+        // Nothing to fix when the line changed since the finding.
+        assert_eq!(fixed(7, "patch-macro-old-format", ""), None);
+        assert_eq!(fixed(0, "setup-not-quiet", ""), None);
+    }
 
     #[test]
     fn changelog_dates_follow_the_calendar() {

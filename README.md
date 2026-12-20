@@ -111,6 +111,15 @@ when chosen, has rpm parse the spec.
   rpm makes macros of, like `%{name}` and `%{version}`, are substituted; a
   target with another macro gets no link.
 - **Code actions**:
+  - fix a finding of the linter, on its line:
+    - `macro-in-%changelog` and `macro-in-comment`: escape the macro, as
+      `%%foo`;
+    - `setup-not-quiet`: add `-q` to `%setup`;
+    - `patch-macro-old-format`: write `%patch0` as `%patch -P 0`;
+    - `deprecated-grep`: replace `egrep` and `fgrep` with `grep -E` and
+      `grep -F`;
+    - `buildprereq-use`: replace `BuildPrereq` with `BuildRequires`;
+    - `non-break-space`: replace the non-breaking spaces with spaces;
   - suppress a finding, with an `addFilter` in the rpmlintrc the linter loads
     for the spec, created when there is none: rpmls writes it, rather than
     the editor, which would leave it in a buffer to save, and lints the open
