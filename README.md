@@ -64,7 +64,9 @@ when chosen, has rpm parse the spec.
     `%files` directives;
   - the value of a macro, when the spec's simple macros resolve it, like the
     inlay hints, then its definition, from the spec, its tag, or rpm's
-    macro files, with the file it is in.
+    macro files, with the file it is in;
+  - the version and summary of a dependency the workspace does not build,
+    or of the package providing it, like `pkgconfig(glib-2.0)`.
 - **Inlay hints**: the values of the spec's simple macros where they are
   used, like `%{version} = 1.2`, when its one-line definitions and tags
   resolve them, without running its code. Helix shows them with
@@ -103,6 +105,9 @@ when chosen, has rpm parse the spec.
   - architectures after `%ifarch`, `%ifnarch` and `%elifarch`, and in the
     `BuildArch`, `ExclusiveArch` and `ExcludeArch` tags, with rpm's macros
     listing them, like `%{ix86}`;
+  - package names in the dependency tags but `Provides`: those the
+    workspace builds first, then those of the repositories, with the
+    provides specs require, like `pkgconfig(glib-2.0)` or `perl(Foo)`;
   - nothing in comments and the changelog.
 - **Links**:
   - `Source` and `Patch` tags, and the entries of `%sourcelist` and
@@ -135,7 +140,7 @@ when chosen, has rpm parse the spec.
 
 ```
 rpmls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmcrab|rpmlint]
-      [--rpmlint-config PATH]... [--rpmlintrc-dir DIR]
+      [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE]
 ```
 
 - `--macro-cache DIR`: copy the macro files go to definition points at to
@@ -151,6 +156,13 @@ rpmls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmcrab|rpmlint]
   `<package>.rpmlintrc`, the package named after the directory of its spec,
   loaded after the rpmlintrc files beside the spec. The suppressed findings
   go there.
+- `--packages FILE`: the packages of the repositories, for completion and
+  hover, read again when the file changes. Its format is the output of
+  `dnf repoquery` with this query format, written with real tabs, as dnf5
+  doesn't read `\t`:
+  `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, rpmls
+  runs that query on dnf's cache, once, without refreshing it: the packages
+  are then those of the host's repositories, as of its last `dnf` run.
 
 `--stdio` is accepted and ignored: stdio is the only transport.
 

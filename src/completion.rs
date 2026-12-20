@@ -2,13 +2,32 @@
 //! macro names, each only where it can be written.
 
 use lsp_types::{
-    CompletionItem, CompletionItemKind, CompletionItemTag, CompletionTextEdit, Documentation,
-    MarkupContent, MarkupKind, Position, TextEdit,
+    CompletionItem, CompletionItemKind, CompletionItemTag, CompletionList, CompletionTextEdit,
+    Documentation, MarkupContent, MarkupKind, Position, Range, TextEdit,
 };
 
 use crate::document::Document;
 use crate::hover::{Manual, manual_key};
 use crate::macros;
+use crate::repos::Available;
+
+/// The tags whose values name packages: the dependencies, but `Provides`.
+const DEPENDENCY_TAGS: &[&str] = &[
+    "requires",
+    "buildrequires",
+    "recommends",
+    "suggests",
+    "supplements",
+    "enhances",
+    "orderwithrequires",
+    "conflicts",
+    "buildconflicts",
+    "obsoletes",
+];
+
+/// The most packages of the repositories offered at once: the editor asks
+/// again as the name is typed.
+const PACKAGES: usize = 200;
 
 /// Preamble tags, and whether rpm deprecates them.
 const TAGS: &[(&str, bool)] = &[
@@ -465,6 +484,63 @@ fn arches(
     Some(items)
 }
 
+/// The package name typed in a dependency tag at `position`, with its
+/// range: not a macro, nor a version after an operator.
+pub fn dependency_typed(doc: &Document, position: Position) -> Option<(Range, String)> {
+    if !matches!(section_at(doc, position.line as usize), None | Some("package")) {
+        return None;
+    }
+    let line_offset = doc.offset(Position::new(position.line, 0));
+    let before = &doc.line(position.line as usize)[..doc.offset(position) - line_offset];
+    let (tag, value) = before.split_once(':')?;
+    let tag = tag.trim().split('(').next()?.trim_end().to_lowercase();
+    if !DEPENDENCY_TAGS.contains(&tag.as_str()) {
+        return None;
+    }
+    let value_start = before.len() - value.len();
+    let mut start = value.rfind([' ', '\t', ',']).map_or(0, |i| i + 1) + value_start;
+    // The parentheses opening rich dependencies, like (foo or bar).
+    start += before[start..].len() - before[start..].trim_start_matches('(').len();
+    let word = &before[start..];
+    if word.starts_with('%') || before[..start].trim_end().ends_with(['<', '>', '=']) {
+        return None;
+    }
+    Some((doc.range(line_offset + start..doc.offset(position)), word.to_string()))
+}
+
+/// The packages whose names start with `typed`, for its `range`: those the
+/// workspace builds, `ours`, first, then those of the repositories.
+pub fn packages(
+    range: Range,
+    typed: &str,
+    ours: &[String],
+    available: &Available,
+) -> CompletionList {
+    let item = |label: &str, detail: String, sort: &str| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::MODULE),
+        detail: Some(detail),
+        sort_text: Some(format!("{sort}{label}")),
+        filter_text: Some(label.to_string()),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(range, label.to_string()))),
+        ..Default::default()
+    };
+    let ours = ours.iter().filter(|name| name.starts_with(typed));
+    let mut items: Vec<CompletionItem> =
+        ours.clone().map(|name| item(name, "built by the workspace".into(), "0")).collect();
+    let mut theirs =
+        available.starting_with(typed).filter(|(name, _)| !ours.clone().any(|o| o == name));
+    items.extend(theirs.by_ref().take(PACKAGES).map(|(name, package)| {
+        let detail = if name == package.name {
+            format!("{} {}", package.evr, package.summary)
+        } else {
+            format!("{} {}: {}", package.name, package.evr, package.summary)
+        };
+        item(name, detail, "1")
+    }));
+    CompletionList { is_incomplete: theirs.next().is_some(), items }
+}
+
 fn local_macros(doc: &Document) -> Vec<String> {
     macros::occurrences(doc).into_iter().filter(|o| o.definition).map(|o| o.name).collect()
 }
@@ -514,6 +590,38 @@ Text %sr
 * Mon Jan 01 2024 A <a@b> - 1-1
 - %
 ";
+
+    #[test]
+    fn packages_complete_in_dependency_tags() {
+        let available = Available::parse(
+            "glib2-devel\t2.84\tGLib\tpkgconfig(glib-2.0) = 2.84\nglibc\t2.41\tlibc\t\n",
+        );
+        let d = doc("\
+Name: foo
+BuildRequires: gl
+Requires: glib2-devel >= 2, (glibc or gl
+Requires: %{gl
+Provides: gl
+BuildRequires:pkg
+%description
+Requires: gl
+");
+        let labels = |line, character| -> Option<Vec<String>> {
+            let (range, typed) = dependency_typed(&d, Position::new(line, character))?;
+            assert_eq!(range.end.character - range.start.character, typed.len() as u32);
+            let list = packages(range, &typed, &["glib-ours".into()], &available);
+            Some(list.items.into_iter().map(|i| i.label).collect())
+        };
+        let all = Some(vec!["glib-ours".to_string(), "glib2-devel".into(), "glibc".into()]);
+        assert_eq!(labels(1, 17), all);
+        assert_eq!(labels(2, 40), all);
+        // A version, a macro, a provide, and a description.
+        assert_eq!(labels(2, 26), None);
+        assert_eq!(labels(3, 14), None);
+        assert_eq!(labels(4, 12), None);
+        assert_eq!(labels(5, 17), Some(vec!["pkgconfig(glib-2.0)".to_string()]));
+        assert_eq!(labels(7, 12), None);
+    }
 
     fn labels(line: u32, character: u32) -> Vec<String> {
         let d = doc(SPEC);

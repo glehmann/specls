@@ -15,6 +15,7 @@ mod lint;
 mod macros;
 mod outline;
 mod packages;
+mod repos;
 mod subpackages;
 mod sysmacros;
 mod workspace;
@@ -52,6 +53,7 @@ use document::Document;
 use hover::Manual;
 use lint::Job;
 use packages::Packages;
+use repos::Repos;
 use sysmacros::SystemMacros;
 use workspace::Workspace;
 
@@ -64,7 +66,7 @@ const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) }
 
 const USAGE: &str = "usage: rpmls [--macro-cache DIR] [--spec-doc FILE]
              [--linter rpmcrab|rpmlint] [--rpmlint-config PATH]...
-             [--rpmlintrc-dir DIR]
+             [--rpmlintrc-dir DIR] [--packages FILE]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when rpmls runs in a
@@ -86,7 +88,13 @@ const USAGE: &str = "usage: rpmls [--macro-cache DIR] [--spec-doc FILE]
                      <package>.rpmlintrc, the package named after the
                      directory of its spec: rpmcrab loads it after the
                      rpmlintrc files beside the spec, and the suppressed
-                     findings go there";
+                     findings go there
+  --packages FILE    the packages of the repositories, to complete and
+                     describe the dependencies, read again when it changes:
+                     the output of dnf repoquery --queryformat, of
+                     %{name}, %{evr}, %{summary} and %{provides}, the
+                     first three each followed by a tab, and the last by
+                     a line end; by default, those of dnf's cache";
 
 /// What a spec holds, for the requests on the whole workspace.
 #[derive(Clone)]
@@ -123,6 +131,7 @@ type Publish = Arc<dyn Fn(Uri, Option<i32>, Vec<Diagnostic>) + Send + Sync>;
 struct Options {
     macro_cache: Option<PathBuf>,
     spec_doc: Option<PathBuf>,
+    packages: Option<PathBuf>,
     lint: lint::Config,
 }
 
@@ -134,6 +143,7 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--macro-cache" => options.macro_cache = Some(value()?),
             "--spec-doc" => options.spec_doc = Some(value()?),
+            "--packages" => options.packages = Some(value()?),
             "--linter" => {
                 options.lint.linter = match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,
@@ -269,6 +279,8 @@ struct Server {
     /// Loaded on the first lookup of a macro the spec does not define.
     system_macros: Option<SystemMacros>,
     manual: Option<Manual>,
+    /// The packages of the repositories, loaded on the first dependency.
+    repos: Repos,
     lint_config: Arc<lint::Config>,
     /// The latest diagnostics of each document, kept by the lint thread.
     diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
@@ -298,6 +310,7 @@ impl Server {
             macro_cache: options.macro_cache,
             system_macros: None,
             manual: Manual::load(options.spec_doc.as_deref()),
+            repos: Repos::new(options.packages),
             lint_config,
             diagnostics,
             explanations: HashMap::new(),
@@ -308,7 +321,8 @@ impl Server {
     }
 
     /// Hover: the explanation of the diagnostics on the line, then the manual
-    /// for the keyword, or the definition of the macro, under the cursor.
+    /// for the keyword, the definition of the macro, or the package of the
+    /// dependency, under the cursor.
     fn hover(&mut self, uri: &Uri, position: Position) -> Result<Option<Hover>> {
         let mut codes: Vec<String> = self
             .diagnostics
@@ -357,6 +371,15 @@ impl Server {
             } else {
                 parts.extend(local.iter().map(|text| code(text)));
             }
+        } else if let Some((name, true)) =
+            Packages::of(doc).at(position).map(|(name, required)| (name.to_string(), required))
+        {
+            // What the repositories have, for a package the workspace does not build.
+            if self.package_locations(&name, true, false).is_empty()
+                && let Some(text) = self.repos.available().describe(&name)
+            {
+                parts.push(text);
+            }
         }
         Ok((!parts.is_empty()).then(|| Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -387,6 +410,16 @@ impl Server {
             all.extend(self.specs.get(&spec).cloned());
         }
         all
+    }
+
+    /// The names of the packages the workspace builds, sorted.
+    fn built_names(&mut self) -> Vec<String> {
+        let specs = self.workspace_specs();
+        let mut names: Vec<String> =
+            specs.into_iter().flat_map(|s| s.packages.built).map(|(name, _)| name).collect();
+        names.sort();
+        names.dedup();
+        names
     }
 
     /// The locations of the package `name` in the workspace: where it is
@@ -536,6 +569,13 @@ impl Server {
             }
             Completion::METHOD => self.respond::<Completion>(request, |s, p| {
                 let p = p.text_document_position;
+                if let Some((range, typed)) =
+                    completion::dependency_typed(s.doc(&p.text_document.uri)?, p.position)
+                {
+                    let ours = s.built_names();
+                    let list = completion::packages(range, &typed, &ours, s.repos.available());
+                    return Ok(Some(CompletionResponse::List(list)));
+                }
                 // rpm's macros, loaded before borrowing the document.
                 if let Err(e) = s.system_macros() {
                     eprintln!("rpmls: loading rpm's macros: {e:#}");
