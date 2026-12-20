@@ -11,7 +11,7 @@ a language server for them:
 - completion of the tags, macros, architectures and package names of the
   dependencies;
 - go to definition, references, rename and hover for the macros, tags and
-  packages;
+  packages, and go to definition and hover in rpm's macro files too;
 - highlighting from the tree-sitter grammar of the specs, with the shell
   code of the scriptlets highlighted as shell;
 - the branches of the `%if` that the build skips, faded.

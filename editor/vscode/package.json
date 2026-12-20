@@ -47,6 +47,21 @@
           ".spec"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "rpm-macros",
+        "aliases": [
+          "RPM Macros",
+          "rpm-macros"
+        ],
+        "filenames": [
+          ".rpmmacros"
+        ],
+        "filenamePatterns": [
+          "**/rpm/**/macros",
+          "**/rpm/**/macros.*"
+        ],
+        "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
@@ -57,6 +72,11 @@
         "embeddedLanguages": {
           "meta.embedded.block.shellscript": "shellscript"
         }
+      },
+      {
+        "language": "rpm-macros",
+        "scopeName": "source.rpm-macros",
+        "path": "./syntaxes/rpm-macros.tmLanguage.json"
       }
     ],
     "configuration": {

@@ -67,11 +67,20 @@ command = "specls"
 [[language]]
 name = "rpmspec"
 language-servers = ["specls"]
+
+# rpm's macro files, where go to definition leads
+[[language]]
+name = "rpm-macros"
+scope = "source.rpm-macros"
+file-types = [{ glob = "rpm/**/macros" }, { glob = "rpm/**/macros.*" }, { glob = ".rpmmacros" }]
+comment-token = "#"
+language-servers = ["specls"]
 ```
 
 Helix shows the inlay hints with `display-inlay-hints = true` in `[editor.lsp]`.
 
-Other editors start `specls` for the spec files: it talks LSP on its standard input and output.
+Other editors start `specls` for the spec files, and for rpm's macro files: it talks LSP on its standard input and
+output.
 
 ## Features
 
@@ -155,6 +164,9 @@ resolves them from the one-line definitions and the tags of the spec, without ru
 - **Go to definition** on a macro leads to its definition in the spec or in rpm's macro files. On the macros that rpm
   defines from tags, like `%{version}`, `%{SOURCE1}` or `%{S:1}`, it leads to their tags.
   On a build option, like the `x` of `%{with x}`, or on the `%{with_x}` it defines, it leads to its `%bcond` line.
+- **rpm's macro files**, like `/usr/lib/rpm/macros` or `macros.d/macros.*`, have go to definition and hover on their
+  macros, to follow a definition from file to file, and an outline of the macros they define. specls tells them by
+  their name, `macros`, `macros.*` or `.rpmmacros`, and lints only the specs.
 - **References and highlights** find every way a macro is written: `%name`, `%{name}`, `%{?name}`, `%{!?name:…}`, and in
   conditions.
 - **Rename** works on the macros the spec defines.

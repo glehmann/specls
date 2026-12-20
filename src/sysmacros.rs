@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
-use lsp_types::{Location, Position, Range, Uri};
+use lsp_types::{DocumentSymbol, Location, Position, Range, SymbolKind, Uri};
+
+use crate::document::Document;
 
 pub struct SystemMacros {
     /// Macro name → the files and 0-based lines defining it, in rpm's order.
@@ -139,8 +141,7 @@ fn definitions(text: &str) -> Vec<(String, u32)> {
             continue;
         }
         let Some(rest) = line.trim_start().strip_prefix('%') else { continue };
-        let end =
-            rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+        let end = rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len());
         let (name, after) = rest.split_at(end);
         if !name.is_empty()
             && !name.starts_with(|c: char| c.is_ascii_digit())
@@ -150,6 +151,79 @@ fn definitions(text: &str) -> Vec<(String, u32)> {
         }
     }
     found
+}
+
+/// Whether the document at `uri` is one of rpm's macro files, by its name: `macros`, `macros.*` or
+/// `.rpmmacros`. specls reads them line by line, as they are no specs.
+pub fn is_macro_file(uri: &str) -> bool {
+    let name = uri.rsplit('/').next().unwrap_or_default();
+    name == "macros"
+        || name == ".rpmmacros"
+        || name.starts_with("macros.") && !name.ends_with(".spec")
+}
+
+/// The name of the macro at `position` in a macro file: the `name` of `%name`, `%{name}`,
+/// `%{?name:…}` or `%{!?name}`, defined or used.
+pub fn name_at(doc: &Document, position: Position) -> Option<String> {
+    let line = doc.line(position.line as usize);
+    let column = doc.offset(position) - doc.offset(Position::new(position.line, 0));
+    let mut from = 0;
+    while let Some(found) = line[from..].find('%') {
+        let percent = from + found;
+        let rest = &line[percent + 1..];
+        // %% is an escaped %.
+        if let Some(after) = rest.strip_prefix('%') {
+            from = line.len() - after.len();
+            continue;
+        }
+        let after = rest.strip_prefix('{').unwrap_or(rest).trim_start_matches(['!', '?']);
+        let start = line.len() - after.len();
+        let end = start + after.find(|c: char| !is_name_char(c)).unwrap_or(after.len());
+        if start < end && (percent..=end).contains(&column) {
+            return Some(line[start..end].to_string());
+        }
+        from = start;
+    }
+    None
+}
+
+/// The definitions of `name` in a macro file.
+pub fn local_definitions(doc: &Document, name: &str) -> Vec<(u32, String)> {
+    definitions(&doc.text)
+        .into_iter()
+        .filter(|(n, _)| n == name)
+        .map(|(_, line)| (line, block(&doc.text, line as usize)))
+        .collect()
+}
+
+/// The macros a macro file defines, for its outline.
+pub fn symbols(doc: &Document) -> Vec<DocumentSymbol> {
+    definitions(&doc.text)
+        .into_iter()
+        .map(|(name, line)| {
+            let at =
+                doc.offset(Position::new(line, 0)) + doc.line(line as usize).find('%').unwrap_or(0);
+            let name_end = at + 1 + name.len();
+            let last =
+                line + block(&doc.text, line as usize).lines().count().saturating_sub(1) as u32;
+            let parametric = doc.text[name_end..].starts_with('(');
+            #[allow(deprecated)]
+            DocumentSymbol {
+                name: format!("%{name}"),
+                detail: None,
+                kind: if parametric { SymbolKind::FUNCTION } else { SymbolKind::CONSTANT },
+                tags: None,
+                deprecated: None,
+                range: doc.range(at..doc.offset(Position::new(last, u32::MAX))),
+                selection_range: doc.range(at..name_end),
+                children: None,
+            }
+        })
+        .collect()
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 /// The macro definition starting at 0-based `line`, with its continuation
@@ -236,6 +310,44 @@ optflags              : -O2 -g
         assert_eq!(macros["_bindir"].as_deref(), Some("%{_exec_prefix}/bin"));
         assert_eq!(macros["optflags"].as_deref(), Some("-O2"));
         assert_eq!((&macros["expand"], &macros["py_setup"]), (&None, &None));
+    }
+
+    #[test]
+    fn macro_files_are_named_macros() {
+        for uri in ["file:///usr/lib/rpm/macros", "file:///usr/lib/rpm/macros.d/macros.python3"] {
+            assert!(is_macro_file(uri), "{uri}");
+        }
+        assert!(is_macro_file("file:///home/me/.rpmmacros"));
+        assert!(!is_macro_file("file:///src/macros.spec"));
+        assert!(!is_macro_file("file:///src/samba.spec"));
+    }
+
+    #[test]
+    fn macro_files_have_names_and_symbols() {
+        let doc = crate::document::tests::doc(
+            "%_libdir\t%{_exec_prefix}/%{_lib}\n%py_setup(n:) %{?_x:%%y} %!?z \\\n  %{expand:a}\n",
+        );
+        let name = |line, character| name_at(&doc, Position::new(line, character));
+        assert_eq!(name(0, 0).as_deref(), Some("_libdir"));
+        assert_eq!(name(0, 13).as_deref(), Some("_exec_prefix"));
+        assert_eq!(name(0, 27).as_deref(), Some("_lib"));
+        assert_eq!(name(0, 24), None);
+        assert_eq!(name(1, 17).as_deref(), Some("_x"));
+        assert_eq!(name(1, 21), None);
+        assert_eq!(name(1, 28).as_deref(), Some("z"));
+        assert_eq!(name(2, 5).as_deref(), Some("expand"));
+        let symbols: Vec<_> = symbols(&doc)
+            .into_iter()
+            .map(|s| (s.name, s.kind, s.selection_range.start.character, s.range.end.line))
+            .collect();
+        assert_eq!(
+            symbols,
+            [
+                ("%_libdir".into(), SymbolKind::CONSTANT, 0, 0),
+                ("%py_setup".into(), SymbolKind::FUNCTION, 0, 2),
+            ]
+        );
+        assert_eq!(local_definitions(&doc, "_libdir"), [(0, doc.line(0).to_string())]);
     }
 
     #[test]

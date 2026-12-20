@@ -428,8 +428,12 @@ impl Server {
     /// What the specs of the workspace hold: the open documents' text, else
     /// the specs on disk.
     fn workspace_specs(&mut self) -> Vec<Spec> {
-        let open: HashMap<PathBuf, &Document> =
-            self.docs.values().filter_map(|d| Some((links::doc_path(d)?, d))).collect();
+        let open: HashMap<PathBuf, &Document> = self
+            .docs
+            .values()
+            .filter(|d| !sysmacros::is_macro_file(d.uri.as_str()))
+            .filter_map(|d| Some((links::doc_path(d)?, d)))
+            .collect();
         let mut all: Vec<Spec> = open.values().map(|d| Spec::of(d)).collect();
         for spec in self.workspace.specs() {
             if open.contains_key(&spec) {
@@ -511,7 +515,9 @@ impl Server {
                     serde_json::from_value(notification.params)?;
                 let uri = params.text_document.uri;
                 self.docs.remove(uri.as_str());
-                self.jobs.send(Job::Close(uri))?;
+                if !sysmacros::is_macro_file(uri.as_str()) {
+                    self.jobs.send(Job::Close(uri))?;
+                }
                 return Ok(());
             }
             DidChangeWatchedFiles::METHOD => {
@@ -531,6 +537,10 @@ impl Server {
             }
             _ => return Ok(()),
         };
+        // A macro file is no spec: there is nothing to lint.
+        if sysmacros::is_macro_file(doc.uri.as_str()) {
+            return Ok(());
+        }
         let job = Job::Lint { uri: doc.uri.clone(), version: doc.version, text: doc.text.clone() };
         self.jobs.send(job)?;
         // The syntax errors at once, with the linter's latest findings, when they change.
@@ -552,6 +562,10 @@ impl Server {
     }
 
     fn request(&mut self, request: Request) -> Response {
+        let uri = request.params.pointer("/textDocument/uri").and_then(|u| u.as_str());
+        if uri.is_some_and(sysmacros::is_macro_file) {
+            return self.macro_file_request(request);
+        }
         match request.method.as_str() {
             DocumentSymbolRequest::METHOD => {
                 self.respond::<DocumentSymbolRequest>(request, |s, p| {
@@ -706,6 +720,60 @@ impl Server {
                 ErrorCode::MethodNotFound as i32,
                 format!("unsupported request: {method}"),
             ),
+        }
+    }
+
+    /// The requests on one of rpm's macro files: its outline, and the definitions of its macros,
+    /// in rpm's files, else in the file itself. The other requests have no answer.
+    fn macro_file_request(&mut self, request: Request) -> Response {
+        match request.method.as_str() {
+            DocumentSymbolRequest::METHOD => {
+                self.respond::<DocumentSymbolRequest>(request, |s, p| {
+                    let symbols = sysmacros::symbols(s.doc(&p.text_document.uri)?);
+                    Ok(Some(DocumentSymbolResponse::Nested(symbols)))
+                })
+            }
+            GotoDefinition::METHOD => self.respond::<GotoDefinition>(request, |s, p| {
+                let p = p.text_document_position_params;
+                let doc = s.doc(&p.text_document.uri)?;
+                let Some(name) = sysmacros::name_at(doc, p.position) else { return Ok(None) };
+                let local: Vec<Location> = sysmacros::local_definitions(doc, &name)
+                    .into_iter()
+                    .map(|(line, _)| {
+                        let start = Position::new(line, 0);
+                        Location::new(doc.uri.clone(), lsp_types::Range::new(start, start))
+                    })
+                    .collect();
+                let system = s.system_macros()?.definitions(&name)?;
+                let locations = if system.is_empty() { local } else { system };
+                Ok(Some(GotoDefinitionResponse::Array(locations)))
+            }),
+            HoverRequest::METHOD => self.respond::<HoverRequest>(request, |s, p| {
+                let p = p.text_document_position_params;
+                let doc = s.doc(&p.text_document.uri)?;
+                let Some(name) = sysmacros::name_at(doc, p.position) else { return Ok(None) };
+                let path = links::doc_path(doc).unwrap_or_default();
+                let local: Vec<_> = sysmacros::local_definitions(doc, &name)
+                    .into_iter()
+                    .map(|(_, text)| (path.clone(), text))
+                    .collect();
+                let mut texts = s.system_macros()?.definition_texts(&name);
+                if texts.is_empty() {
+                    texts = local;
+                }
+                let parts: Vec<String> = texts
+                    .iter()
+                    .map(|(path, text)| format!("```spec\n{text}\n```\n\n{}", path.display()))
+                    .collect();
+                Ok((!parts.is_empty()).then(|| Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: parts.join("\n\n---\n\n"),
+                    }),
+                    range: None,
+                }))
+            }),
+            _ => Response::new_ok(request.id, serde_json::Value::Null),
         }
     }
 

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "RPM Macros",
+  "scopeName": "source.rpm-macros",
+  "comment": "The macro files of rpm: their comments, the names they define at the start of a line, and the macros of the values, as in the specs.",
+  "patterns": [
+    {
+      "match": "^\\s*#.*$",
+      "name": "comment.line.number-sign.rpm-macros"
+    },
+    {
+      "match": "^(%[A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.rpm-macros"
+        }
+      }
+    },
+    {
+      "include": "source.rpmspec#macro"
+    }
+  ]
+}

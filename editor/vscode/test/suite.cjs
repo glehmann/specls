@@ -51,6 +51,26 @@ exports.run = async () => {
   );
   assert.ok(completion.items.some((item) => item.label === "URL:"), JSON.stringify(completion.items.map((i) => i.label)));
 
+  // a macro file: its language, its colors, and the definitions of its macros in rpm's files
+  const macros = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "rpm/macros.d/macros.test");
+  const macrosDoc = await vscode.workspace.openTextDocument(macros);
+  await vscode.window.showTextDocument(macrosDoc);
+  assert.strictEqual(macrosDoc.languageId, "rpm-macros");
+  // The capture guesses the language from the file name alone, like .rpmmacros, and not from the path.
+  const rpmmacros = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, ".rpmmacros");
+  const macroScopes = await vscode.commands.executeCommand("_workbench.captureSyntaxTokens", rpmmacros);
+  const macroScope = (text) => macroScopes.find((t) => t.c.includes(text))?.t ?? `no ${text} in ${JSON.stringify(macroScopes)}`;
+  assert.match(macroScope("%test_dir"), /entity\.name\.function\.rpm-macros/);
+  assert.match(macroScope("_bindir"), /entity\.name\.function\.preprocessor\.rpmspec/);
+  const definitions = await until(async () => {
+    const found = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", macros, new vscode.Position(1, 13));
+    return found?.length && found;
+  });
+  assert.ok(
+    definitions.some((d) => (d.uri ?? d.targetUri).path.endsWith("/rpm/macros")),
+    JSON.stringify(definitions),
+  );
+
   // the server restarted
   await vscode.commands.executeCommand("specls.restart");
   assert.deepStrictEqual((await semanticTokens(uri))[0], [0, 0, 5, "type"]);

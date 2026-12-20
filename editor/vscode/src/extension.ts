@@ -20,7 +20,10 @@ async function start(context: ExtensionContext): Promise<void> {
   }
   const options = server(context);
   client = new LanguageClient("specls", "specls", options, {
-    documentSelector: [{ scheme: "file", language: "rpmspec" }],
+    documentSelector: [
+      { scheme: "file", language: "rpmspec" },
+      { scheme: "file", language: "rpm-macros" },
+    ],
   });
   try {
     await client.start();
