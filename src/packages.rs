@@ -103,7 +103,9 @@ impl Packages {
                     let names: Vec<Node> =
                         value.children_by_field_name("name", &mut names).collect();
                     let (Some(first), Some(last)) = (names.first(), names.last()) else { continue };
-                    let bytes = first.start_byte()..last.end_byte();
+                    // With its qualifier, like pkgconfig(glib-2.0).
+                    let end = value.child_by_field_name("qualifier").unwrap_or(*last).end_byte();
+                    let bytes = first.start_byte()..end;
                     if let Some(name) = links::expand(&doc.text[bytes.clone()], values, 0) {
                         list.push((name, doc.range(bytes)));
                     }
@@ -133,8 +135,8 @@ mod tests {
         let d = doc("\
 %global subname libs
 Name: foo
-Provides: foo-compat = 1
-BuildRequires: bar-devel >= 2, baz, qux-devel
+Provides: foo-compat = 1, pkgconfig(foo)
+BuildRequires: bar-devel >= 2, baz, qux-devel, pkgconfig(glib-2.0) >= 2
 Obsoletes: old
 Requires: %{name}-%{subname} = 1
 Requires(post): %{unknown}-x
@@ -150,8 +152,14 @@ Summary: x
         let names = |list: &[(String, Range)]| -> Vec<String> {
             list.iter().map(|(n, _)| n.clone()).collect()
         };
-        assert_eq!(names(&p.built), ["foo", "foo-compat", "foo-libs", "python3-foo", "foo-x"]);
-        assert_eq!(names(&p.required), ["bar-devel", "baz", "qux-devel", "foo-libs", "qux"]);
+        assert_eq!(
+            names(&p.built),
+            ["foo", "foo-compat", "pkgconfig(foo)", "foo-libs", "python3-foo", "foo-x"]
+        );
+        assert_eq!(
+            names(&p.required),
+            ["bar-devel", "baz", "qux-devel", "pkgconfig(glib-2.0)", "foo-libs", "qux"]
+        );
         let at = |line, character| p.at(Position::new(line, character));
         assert_eq!(at(3, 17), Some(("bar-devel", true)));
         assert_eq!(at(7, 10), Some(("foo-libs", false)));
