@@ -73,7 +73,10 @@ jobs:
 
       # the C code of the tree-sitter parser, for musl
       - run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
+          # A repository of the runner may fail, like packages.microsoft.com, but
+          # Ubuntu's are enough. A failed install stops the step.
+          sudo apt-get update || true
+          sudo apt-get install -y musl-tools
           echo "CC_${TARGET//-/_}=musl-gcc" >> $GITHUB_ENV
         env:
           TARGET: ${{ matrix.target }}
