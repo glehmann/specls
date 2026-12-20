@@ -66,6 +66,10 @@ their definitions. Only rpmlint, when chosen, has rpm parse the spec.
   one-line definitions and tags resolve them, without running its code. Helix shows them with
   `display-inlay-hints = true` in `[editor.lsp]`.
 
+- **Semantic tokens**: the highlighting of the grammar's `highlights.scm`,
+  the one of Neovim and Helix, for the editors that color with the server,
+  like VS Code. The shell code of the scriptlets is left to the editor's
+  grammar.
 - **Outline**: the sections, with the macros each defines, including those in conditionals.
 
 - **Workspace symbols**, like Helix's `space-S`: the sections, macro definitions and packages of all the specs of the

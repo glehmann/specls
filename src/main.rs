@@ -16,6 +16,7 @@ mod macros;
 mod outline;
 mod packages;
 mod repos;
+mod semantic;
 mod subpackages;
 mod sysmacros;
 mod workspace;
@@ -35,7 +36,7 @@ use lsp_types::request::{
     CodeActionRequest, Completion, DocumentHighlightRequest, DocumentLinkRequest,
     DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, GotoDefinition, HoverRequest,
     InlayHintRequest, PrepareRenameRequest, References, RegisterCapability, Rename, Request as _,
-    WorkspaceSymbolRequest,
+    SemanticTokensFullRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::{
     CodeActionProviderCapability, CompletionOptions, CompletionResponse, Diagnostic,
@@ -258,6 +259,15 @@ fn capabilities() -> ServerCapabilities {
             resolve_provider: Some(false),
             work_done_progress_options: Default::default(),
         }),
+        semantic_tokens_provider: Some(
+            lsp_types::SemanticTokensServerCapabilities::SemanticTokensOptions(
+                lsp_types::SemanticTokensOptions {
+                    legend: semantic::legend(),
+                    full: Some(lsp_types::SemanticTokensFullOptions::Bool(true)),
+                    ..Default::default()
+                },
+            ),
+        ),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         document_highlight_provider: Some(OneOf::Left(true)),
@@ -587,6 +597,15 @@ impl Server {
                 });
                 Ok(Some(CompletionResponse::Array(items)))
             }),
+            SemanticTokensFullRequest::METHOD => {
+                self.respond::<SemanticTokensFullRequest>(request, |s, p| {
+                    let data = semantic::tokens(s.doc(&p.text_document.uri)?);
+                    Ok(Some(lsp_types::SemanticTokensResult::Tokens(lsp_types::SemanticTokens {
+                        result_id: None,
+                        data,
+                    })))
+                })
+            }
             HoverRequest::METHOD => self.respond::<HoverRequest>(request, |s, p| {
                 let p = p.text_document_position_params;
                 s.hover(&p.text_document.uri, p.position)
