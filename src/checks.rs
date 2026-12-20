@@ -68,14 +68,14 @@ fn has_error_inside(node: Node) -> bool {
 
 /// A `Source` or `Patch` tag: its number, its value expanded, if its macros
 /// are simple, and its line.
-struct Tag {
-    patch: bool,
-    number: Option<u32>,
+pub struct Tag {
+    pub patch: bool,
+    pub number: Option<u32>,
     value: Option<String>,
-    range: Range,
+    pub range: Range,
 }
 
-fn tags(doc: &Document) -> Vec<Tag> {
+pub fn tags(doc: &Document) -> Vec<Tag> {
     let values = links::macro_values(doc);
     let mut tags = Vec::new();
     // Patch: and Source: without a number take the next one.

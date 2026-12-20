@@ -13,8 +13,33 @@ use tree_sitter::Node;
 use crate::document::Document;
 use crate::macros;
 
-/// The tags rpm also defines as macros, like `%{name}` and `%{url}`.
-const TAG_MACROS: &[&str] = &["name", "version", "release", "epoch", "summary", "license", "url"];
+/// The tags rpm also defines as macros, like `%{name}` and `%{url}`: those
+/// of the `preambleList` of rpm's `build/parsePreamble.c` marked so.
+pub const TAG_MACROS: &[&str] = &[
+    "name",
+    "version",
+    "release",
+    "epoch",
+    "summary",
+    "license",
+    "sourcelicense",
+    "distribution",
+    "disturl",
+    "vendor",
+    "group",
+    "packager",
+    "url",
+    "vcs",
+    "prefixes",
+    "prefix",
+    "buildsystem",
+    "disttag",
+    "bugurl",
+    "translationurl",
+    "upstreamreleases",
+    "removepathpostfixes",
+    "modularitylabel",
+];
 
 pub fn links(doc: &Document) -> Vec<DocumentLink> {
     let values = macro_values(doc);

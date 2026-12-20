@@ -99,6 +99,97 @@ pub fn definitions(doc: &Document, position: Position) -> Vec<Location> {
         .collect()
 }
 
+/// A macro rpm defines from a tag of the preamble.
+enum TagMacro {
+    /// Like `%{version}` from `Version:`; the uppercase ones, like
+    /// `%{VERSION}`, come from the main package only.
+    Named { tag: String, main: bool },
+    /// Like `%{SOURCE1}` or `%{S:1}` from `Source1:`.
+    Numbered { patch: bool, number: u32 },
+}
+
+fn tag_macro(name: &str) -> Option<TagMacro> {
+    for (prefix, patch) in [("SOURCE", false), ("PATCH", true)] {
+        if let Some(number) = name.strip_prefix(prefix).and_then(|n| n.parse().ok()) {
+            return Some(TagMacro::Numbered { patch, number });
+        }
+    }
+    let tag = name.to_lowercase();
+    (crate::links::TAG_MACROS.contains(&tag.as_str())
+        && (name == tag || name == tag.to_uppercase()))
+    .then(|| TagMacro::Named { main: name != tag, tag })
+}
+
+/// The tag macro at `offset`: a macro name, or the `SOURCE1` of
+/// `%{SOURCE1}` and the `S:` of `%{S:1}`, which are no macro names.
+fn tag_macro_at(doc: &Document, offset: usize) -> Option<TagMacro> {
+    if let Some(o) = occurrences(doc).into_iter().find(|o| o.bytes.contains(&offset)) {
+        return tag_macro(&o.name);
+    }
+    let mut node = doc.tree.root_node().descendant_for_byte_range(offset, offset)?;
+    while !matches!(node.kind(), "macro_source" | "macro_patch") {
+        node = node.parent()?;
+    }
+    let text = doc.node_text(node);
+    if !text.ends_with(':') {
+        return tag_macro(text);
+    }
+    let mut expansion = node.parent()?;
+    while expansion.kind() != "macro_expansion" {
+        expansion = expansion.parent()?;
+    }
+    let number = doc.node_text(expansion.child_by_field_name("argument")?).trim().parse().ok()?;
+    Some(TagMacro::Numbered { patch: node.kind() == "macro_patch", number })
+}
+
+/// The lines of the tags rpm defines the macro at `position` from, like
+/// `Version:` for `%{version}`, and `Source1:` for `%{SOURCE1}`.
+pub fn tags(doc: &Document, position: Position) -> Vec<lsp_types::Range> {
+    let offset = doc.offset(position);
+    // The cursor may sit right after the name.
+    let Some(target) =
+        tag_macro_at(doc, offset).or_else(|| tag_macro_at(doc, offset.checked_sub(1)?))
+    else {
+        return Vec::new();
+    };
+    match target {
+        TagMacro::Numbered { patch, number } => crate::checks::tags(doc)
+            .into_iter()
+            .filter(|t| t.patch == patch && t.number == Some(number))
+            .map(|t| t.range)
+            .collect(),
+        TagMacro::Named { tag, main } => {
+            let mut found = Vec::new();
+            let mut cursor = doc.tree.walk();
+            let mut visit = true;
+            loop {
+                let node = cursor.node();
+                let kinds: &[&str] =
+                    if main { &["preamble_tag"] } else { &["preamble_tag", "package_tag"] };
+                if visit
+                    && kinds.contains(&node.kind())
+                    && let Some(name) = node.named_child(0)
+                    && doc.node_text(name).trim_end_matches(':').eq_ignore_ascii_case(&tag)
+                {
+                    let start = node.start_position();
+                    let end = node.start_byte() - start.column + doc.line(start.row).len();
+                    found.push(doc.range(node.start_byte()..end));
+                }
+                if visit && cursor.goto_first_child() {
+                    continue;
+                }
+                if cursor.goto_next_sibling() {
+                    visit = true;
+                } else if cursor.goto_parent() {
+                    visit = false;
+                } else {
+                    return found;
+                }
+            }
+        }
+    }
+}
+
 pub fn references(doc: &Document, position: Position, include_declaration: bool) -> Vec<Location> {
     let Some(target) = at(doc, position) else { return Vec::new() };
     occurrences(doc)
@@ -213,6 +304,39 @@ Requires: %{srcname}-x
         assert_eq!(writes, 1);
         // Nothing under the cursor in plain text.
         assert!(definitions(&d, Position::new(9, 13)).is_empty());
+    }
+
+    #[test]
+    fn tag_macros_lead_to_their_tags() {
+        let d = doc("\
+Name: foo
+Version: 1.0
+Source: a.tgz
+Source3: b.tgz
+Patch1: fix.patch
+%package libs
+Summary: libs
+Version: 2.0
+%prep
+echo %{version} %{VERSION} %{SOURCE3} %SOURCE0 %{S:3} %{P:1} %{PATCH1} %{other}
+");
+        let lines = |character| -> Vec<u32> {
+            tags(&d, Position::new(9, character)).iter().map(|r| r.start.line).collect()
+        };
+        // %{version} from both packages, %{VERSION} from the main one.
+        assert_eq!(lines(8), [1, 7]);
+        assert_eq!(lines(20), [1]);
+        assert_eq!(
+            tags(&d, Position::new(9, 8))[0],
+            lsp_types::Range::new(Position::new(1, 0), Position::new(1, 12))
+        );
+        // Right after the name, and an unnumbered Source as Source0.
+        assert_eq!(lines(36), [3]);
+        assert_eq!(lines(39), [2]);
+        assert_eq!(lines(49), [3]);
+        assert_eq!(lines(56), [4]);
+        assert_eq!(lines(64), [4]);
+        assert!(lines(73).is_empty());
     }
 
     #[test]

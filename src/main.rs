@@ -346,7 +346,9 @@ impl Server {
             if let Some(value) = hints::value(doc, &name) {
                 parts.push(format!("`%{{{name}}}` = `{value}`"));
             }
-            let local = macros::definition_texts(doc, &name);
+            let mut local = macros::definition_texts(doc, &name);
+            let tags = macros::tags(doc, position);
+            local.extend(tags.iter().map(|r| doc.line(r.start.line as usize).to_string()));
             let code = |text: &str| format!("```spec\n{text}\n```");
             if local.is_empty() {
                 for (path, text) in self.system_macros()?.definition_texts(&name) {
@@ -558,11 +560,20 @@ impl Server {
                     .at(p.position)
                     .filter(|(_, required)| *required)
                     .map(|(name, _)| name.to_string());
+                let uri = &p.text_document.uri;
+                let tags: Vec<Location> = macros::tags(doc, p.position)
+                    .into_iter()
+                    .map(|range| Location::new(uri.clone(), range))
+                    .collect();
                 // A dependency, to the spec building it.
                 if locations.is_empty()
                     && let Some(name) = dependency
                 {
                     locations = s.package_locations(&name, true, false);
+                }
+                // A macro rpm defines from a tag, like %{version} or %{SOURCE1}.
+                if locations.is_empty() {
+                    locations = tags;
                 }
                 // A macro the spec does not define comes from rpm's files.
                 if locations.is_empty()

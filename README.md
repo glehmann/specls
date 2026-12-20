@@ -52,8 +52,8 @@ when chosen, has rpm parse the spec.
   - rpm's manual (`spec.md`) for tags, sections, scriptlets, conditionals and
     `%files` directives;
   - the value of a macro, when the spec's simple macros resolve it, like the
-    inlay hints, then its definition, from the spec, or from rpm's macro
-    files, with the file it is in.
+    inlay hints, then its definition, from the spec, its tag, or rpm's
+    macro files, with the file it is in.
 - **Inlay hints**: the values of the spec's simple macros where they are
   used, like `%{version} = 1.2`, when its one-line definitions and tags
   resolve them, without running its code. Helix shows them with
@@ -65,7 +65,9 @@ when chosen, has rpm parse the spec.
 - **Folding**: sections, conditionals, changelog entries, multi-line macro
   definitions and comment blocks.
 - **Macros**:
-  - go to definition, in the spec, or in rpm's macro files;
+  - go to definition, in the spec, or in rpm's macro files, and from the
+    macros rpm defines from tags, like `%{version}`, `%{SOURCE1}` or
+    `%{S:1}`, to their tags;
   - references and highlights, of every way a macro is written: `%name`,
     `%{name}`, `%{?name}`, `%{!?name:…}`, and in conditions;
   - rename, of the macros the spec defines.
