@@ -154,6 +154,7 @@ resolves them from the one-line definitions and the tags of the spec, without ru
 
 - **Go to definition** on a macro leads to its definition in the spec or in rpm's macro files. On the macros that rpm
   defines from tags, like `%{version}`, `%{SOURCE1}` or `%{S:1}`, it leads to their tags.
+  On a build option, like the `x` of `%{with x}`, or on the `%{with_x}` it defines, it leads to its `%bcond` line.
 - **References and highlights** find every way a macro is written: `%name`, `%{name}`, `%{?name}`, `%{!?name:…}`, and in
   conditions.
 - **Rename** works on the macros the spec defines.

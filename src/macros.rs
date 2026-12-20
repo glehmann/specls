@@ -93,13 +93,68 @@ fn location(doc: &Document, bytes: &Range<usize>) -> Location {
     Location::new(doc.uri.clone(), doc.range(bytes.clone()))
 }
 
+/// The definitions of the macro at `position`, or the `%bcond` lines of the build option there.
 pub fn definitions(doc: &Document, position: Position) -> Vec<Location> {
-    let Some(target) = at(doc, position) else { return Vec::new() };
-    occurrences(doc)
+    let target = at(doc, position);
+    let found: Vec<Location> = occurrences(doc)
         .iter()
-        .filter(|o| o.definition && o.name == target.name)
+        .filter(|o| o.definition && Some(&o.name) == target.as_ref().map(|t| &t.name))
         .map(|o| location(doc, &o.bytes))
-        .collect()
+        .collect();
+    match option_at(doc, position, target) {
+        Some(option) if found.is_empty() => bconds(doc, &option),
+        _ => found,
+    }
+}
+
+/// The build option of `%bcond` at `position`: the `x` of `%{with x}` and `%{without x}`, or of
+/// the macro `%{with_x}` that `%bcond` defines.
+fn option_at(doc: &Document, position: Position, target: Option<Occurrence>) -> Option<String> {
+    if let Some(option) = target.as_ref().and_then(|t| t.name.strip_prefix("with_")) {
+        return Some(option.to_string());
+    }
+    let offset = doc.offset(position);
+    let root = doc.tree.root_node();
+    [offset, offset.saturating_sub(1)].into_iter().find_map(|offset| {
+        let node = root.descendant_for_byte_range(offset, offset)?;
+        let parent = node.parent()?;
+        let with = |n: Node| matches!(doc.node_text(n), "with" | "without");
+        let option = match parent.kind() {
+            "with_operator" => node.kind() == "identifier",
+            "macro_expansion" => {
+                parent.child_by_field_name("argument") == Some(node)
+                    && parent.named_child(0).is_some_and(with)
+            }
+            _ => false,
+        };
+        option.then(|| doc.node_text(node).trim().to_string())
+    })
+}
+
+/// The options of the `%bcond`, `%bcond_with` and `%bcond_without` lines declaring `option`.
+fn bconds(doc: &Document, option: &str) -> Vec<Location> {
+    let mut found = Vec::new();
+    let mut cursor = doc.tree.walk();
+    'walk: loop {
+        let node = cursor.node();
+        let name = node.child_by_field_name("name").map(|n| doc.node_text(n));
+        if node.kind() == "macro_parametric_expansion"
+            && name.is_some_and(|n| n.trim_start_matches('%').starts_with("bcond"))
+            && let Some(argument) = node.child_by_field_name("argument")
+            && doc.node_text(argument).trim() == option
+        {
+            found.push(location(doc, &argument.byte_range()));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    found
 }
 
 /// A macro rpm defines from a tag of the preamble.
@@ -310,6 +365,32 @@ Requires: %{srcname}-x
         assert_eq!(writes, 1);
         // Nothing under the cursor in plain text.
         assert!(definitions(&d, Position::new(9, 13)).is_empty());
+    }
+
+    #[test]
+    fn build_options_lead_to_their_bcond() {
+        let d = doc("\
+%bcond_without smb
+%bcond lto 1
+%global with_own 1
+%if %{with smb} && %{without lto}
+%endif
+%build
+%configure %{?with_lto:--lto} %{with smb} %{with_own}
+");
+        let lines = |line, character| -> Vec<(u32, u32)> {
+            definitions(&d, Position::new(line, character))
+                .iter()
+                .map(|l| (l.range.start.line, l.range.start.character))
+                .collect()
+        };
+        assert_eq!(lines(3, 12), [(0, 15)]);
+        assert_eq!(lines(3, 31), [(1, 7)]);
+        assert_eq!(lines(6, 15), [(1, 7)]);
+        assert_eq!(lines(6, 38), [(0, 15)]);
+        // A with_ macro the spec defines leads to its definition only.
+        assert_eq!(lines(6, 47), [(2, 8)]);
+        assert_eq!(lines(6, 3), []);
     }
 
     #[test]
