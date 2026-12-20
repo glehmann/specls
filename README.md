@@ -160,6 +160,9 @@ the paths of the editor to be those of the container, and a `--macro-cache` dire
 
 ## Editors
 
+With VS Code, install the specls extension, which includes the binary for
+Linux, from the Marketplace or Open VSX. It is in `editor/vscode`.
+
 With Helix, in `languages.toml`:
 
 ```toml

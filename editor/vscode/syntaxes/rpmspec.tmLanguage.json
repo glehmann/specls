@@ -1,0 +1,262 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "RPM Spec",
+  "scopeName": "source.rpmspec",
+  "comment": "A simple grammar, for the colors before the semantic tokens of specls, with their fallback scopes, and for the shell code of the scriptlets, which they leave out. A section runs until the next section header.",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#scriptlet"
+    },
+    {
+      "include": "#package"
+    },
+    {
+      "include": "#description"
+    },
+    {
+      "include": "#files"
+    },
+    {
+      "include": "#changelog"
+    },
+    {
+      "include": "#list"
+    },
+    {
+      "include": "#conditional"
+    },
+    {
+      "include": "#definition"
+    },
+    {
+      "include": "#tag"
+    },
+    {
+      "include": "#macro"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "match": "^\\s*#.*$",
+      "name": "comment.line.number-sign.rpmspec"
+    },
+    "scriptlet": {
+      "begin": "^(%(?:prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun)))\\b(.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.namespace.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": [
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#definition"
+        },
+        {
+          "include": "#macro"
+        },
+        {
+          "include": "source.shell"
+        }
+      ],
+      "contentName": "meta.embedded.block.shellscript"
+    },
+    "package": {
+      "begin": "^(%(?:package))\\b(.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#definition"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#macro"
+        }
+      ]
+    },
+    "description": {
+      "begin": "^(%(?:description))\\b(.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": [
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#macro"
+        }
+      ]
+    },
+    "files": {
+      "begin": "^(%(?:files))\\b(.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#directive"
+        },
+        {
+          "include": "#macro"
+        }
+      ]
+    },
+    "changelog": {
+      "begin": "^(%(?:changelog))\\b(.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": []
+    },
+    "list": {
+      "begin": "^(%(?:sourcelist|patchlist))\\b(.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.type.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#macro"
+        }
+      ]
+    },
+    "conditional": {
+      "match": "^\\s*(%(?:if|ifarch|ifnarch|ifos|ifnos|elif|elifarch|elifos|else|endif))\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.conditional.rpmspec"
+        }
+      }
+    },
+    "definition": {
+      "match": "(%(?:define|global|undefine))\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.rpmspec"
+        },
+        "2": {
+          "name": "entity.name.function.preprocessor.rpmspec"
+        }
+      }
+    },
+    "tag": {
+      "match": "^([A-Za-z][A-Za-z0-9]*(?:\\([^)]*\\))?\\s*:)",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.rpmspec"
+        }
+      }
+    },
+    "directive": {
+      "match": "%(?:artifact|attr|caps|config|defattr|dir|doc|docdir|exclude|ghost|license|missingok|readme|verify)\\b",
+      "name": "keyword.control.rpmspec"
+    },
+    "macro": {
+      "patterns": [
+        {
+          "match": "%%",
+          "name": "constant.character.escape.rpmspec"
+        },
+        {
+          "begin": "%\\{",
+          "end": "\\}",
+          "name": "entity.name.function.preprocessor.rpmspec",
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        },
+        {
+          "match": "%[?!]*[A-Za-z_]\\w*",
+          "name": "entity.name.function.preprocessor.rpmspec"
+        }
+      ]
+    }
+  }
+}

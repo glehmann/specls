@@ -1,0 +1,7 @@
+/node_modules
+/dist
+/server
+/LICENSE
+/specls-icon-256.png
+/.vscode-test
+*.vsix

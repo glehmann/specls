@@ -1,0 +1,119 @@
+{
+  "name": "specls",
+  "displayName": "specls",
+  "description": "RPM spec files: the findings of rpmlint as you type, completion, navigation and highlighting",
+  "version": "0.4.1",
+  "publisher": "glehmann",
+  "author": "Gaëtan Lehmann",
+  "license": "MIT",
+  "icon": "specls-icon-256.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/glehmann/specls"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "rpm",
+    "spec",
+    "rpmspec",
+    "rpmlint",
+    "fedora"
+  ],
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The server command of an untrusted workspace's settings is not run.",
+      "restrictedConfigurations": [
+        "specls.server.path",
+        "specls.server.args"
+      ]
+    }
+  },
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "rpmspec",
+        "aliases": [
+          "RPM Spec",
+          "rpmspec"
+        ],
+        "extensions": [
+          ".spec"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rpmspec",
+        "scopeName": "source.rpmspec",
+        "path": "./syntaxes/rpmspec.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.shellscript": "shellscript"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "specls",
+      "properties": {
+        "specls.server.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The command running the server: `specls`, or a command running it, like `xcraft`. By default, the binary of the extension, else `specls` from the `PATH`."
+        },
+        "specls.server.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "The arguments of the server command, like `[\"--linter\", \"rpmlint\"]`, or `[\"lsp\"]` for `xcraft`."
+        },
+        "specls.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Log the messages between VS Code and the server."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "specls.restart",
+        "title": "Restart the server",
+        "category": "specls"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "cp ../../LICENSE ../../docs/specls-icon-256.png . && npm run build",
+    "build": "tsc --noEmit && node esbuild.mjs",
+    "test": "npm run build && node test/run.mjs"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.82.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.25.0",
+    "ovsx": "^1.5.0",
+    "typescript": "^5.9.0"
+  }
+}

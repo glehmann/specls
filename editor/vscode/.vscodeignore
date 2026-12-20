@@ -1,0 +1,9 @@
+**
+!package.json
+!README.md
+!LICENSE
+!specls-icon-256.png
+!language-configuration.json
+!syntaxes/**
+!dist/extension.js
+!server/**

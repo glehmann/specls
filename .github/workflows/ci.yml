@@ -78,12 +78,30 @@ jobs:
     - run: rustup install stable --component clippy
     - run: cargo clippy --all-targets -- -D warnings
 
+  # The extension in VS Code, with the server of this commit.
+  vscode:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 22
+        package-manager-cache: false
+    - run: cargo build
+    - working-directory: editor/vscode
+      run: |
+        npm ci
+        xvfb-run -a npm test
+
   ci-ok:
     if: always()
     needs:
       - test
       - rustfmt
       - clippy
+      - vscode
     runs-on: ubuntu-24.04
     steps:
     - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
