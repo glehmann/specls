@@ -343,6 +343,10 @@ echo %{version} %{VERSION} %{SOURCE3} %SOURCE0 %{S:3} %{P:1} %{PATCH1} %{other}
         assert_eq!(lines(56), [4]);
         assert_eq!(lines(64), [4]);
         assert!(lines(73).is_empty());
+        // After a Vendor with an <email>.
+        let d = doc("Vendor: Example <a@example.com>\nVersion: 1\n%prep\necho %{version}\n");
+        assert!(!d.tree.root_node().has_error());
+        assert_eq!(tags(&d, Position::new(3, 9))[0].start.line, 1);
     }
 
     #[test]
