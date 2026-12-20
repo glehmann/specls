@@ -13,7 +13,8 @@ a language server for them:
 - go to definition, references, rename and hover for the macros, tags and
   packages;
 - highlighting from the tree-sitter grammar of the specs, with the shell
-  code of the scriptlets highlighted as shell.
+  code of the scriptlets highlighted as shell;
+- the branches of the `%if` that the build skips, faded.
 
 The extension includes the specls binary for Linux, on x86_64 and arm64, glibc
 or musl. On macOS and Windows, open the specs of a Linux machine, a container

@@ -9,14 +9,20 @@ use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Range};
 use tree_sitter::Node;
 
 use crate::document::Document;
-use crate::{links, macros};
+use crate::{conditions, links, macros};
 
 /// The diagnostics of specls's checks, the macros used checked against those
-/// rpm defines, `rpm_macros`, when known.
-pub fn diagnostics(doc: &Document, rpm_macros: Option<&HashSet<String>>) -> Vec<Diagnostic> {
+/// rpm defines, `rpm_macros`, when known, which also evaluate the conditions.
+pub fn diagnostics(
+    doc: &Document,
+    rpm_macros: Option<&HashMap<String, Option<String>>>,
+) -> Vec<Diagnostic> {
     let mut found = syntax(doc);
     found.extend(patches(doc));
-    found.extend(rpm_macros.map(|known| undefined_macros(doc, known)).unwrap_or_default());
+    if let Some(known) = rpm_macros {
+        found.extend(undefined_macros(doc, known));
+        found.extend(conditions::inactive(doc, known));
+    }
     found
 }
 
@@ -291,10 +297,13 @@ const RPMBUILD_MACROS: &[&str] = &[
     "specpartsdir",
 ];
 
-/// The text of a spec defining macros in ways specls does not follow: other
-/// files, and Lua or `%{expand:}` code.
-const DYNAMIC_DEFINITIONS: &[&str] =
-    &["%include", "%load", "%{load:", "%%define", "%%global", "rpm.define", "macros."];
+/// Whether the spec `text` defines macros in ways specls does not follow:
+/// other files, and `%{expand:}` or Lua code. `macros.` is Lua only in a spec
+/// with Lua code: elsewhere, it is a file, like `%{_rpmmacrodir}/macros.foo`.
+pub fn defines_dynamically(text: &str) -> bool {
+    let lua = text.contains("%{lua") && ["rpm.define", "macros."].iter().any(|t| text.contains(t));
+    lua || ["%include", "%load", "%{load:", "%%define", "%%global"].iter().any(|t| text.contains(t))
+}
 
 /// The macros the spec uses that neither it, nor rpm, `known`, nor its tags
 /// define, like a typo in a name, or a macro of a package not installed.
@@ -302,8 +311,8 @@ const DYNAMIC_DEFINITIONS: &[&str] =
 /// like `%{?name}` or in an `%if`, in the arguments of builtins, like
 /// `%{expand:}` and `%{lua:}`, in the changelog, and the short names without
 /// braces, which may be formats rpm leaves alone, like `date +%Y%m%d`.
-fn undefined_macros(doc: &Document, known: &HashSet<String>) -> Vec<Diagnostic> {
-    if DYNAMIC_DEFINITIONS.iter().any(|text| doc.text.contains(text)) {
+fn undefined_macros(doc: &Document, known: &HashMap<String, Option<String>>) -> Vec<Diagnostic> {
+    if defines_dynamically(&doc.text) {
         return Vec::new();
     }
     let occurrences = macros::occurrences(doc);
@@ -315,8 +324,8 @@ fn undefined_macros(doc: &Document, known: &HashSet<String>) -> Vec<Diagnostic> 
     }
     occurrences
         .iter()
-        .filter(|o| !o.definition && !defined.contains(&o.name) && !known.contains(&o.name))
-        .filter(|o| !defined_by_rpmbuild(&o.name) && checked(doc, o))
+        .filter(|o| !o.definition && !defined.contains(&o.name) && !known.contains_key(&o.name))
+        .filter(|o| !defined_by_rpmbuild(&o.name) && !build_option(&o.name) && checked(doc, o))
         .map(|o| warning(doc.range(o.bytes.clone()), UNDEFINED_MACRO, &format!("%{{{}}}", o.name)))
         .collect()
 }
@@ -338,15 +347,19 @@ fn tag_names(doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// The macros rpmbuild defines, like `%{buildroot}`, `%{SOURCE1}` or the
-/// `%{with_x}` of `%bcond`, which only some builds define.
-fn defined_by_rpmbuild(name: &str) -> bool {
+/// The macros rpmbuild defines, like `%{buildroot}` or `%{SOURCE1}`.
+pub fn defined_by_rpmbuild(name: &str) -> bool {
     let numbered = ["SOURCEURL", "PATCHURL", "SOURCE", "PATCH"].iter().any(|prefix| {
         name.strip_prefix(prefix)
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     });
-    let bcond = ["with_", "without_", "_with_", "_without_"].iter().any(|p| name.starts_with(p));
-    numbered || bcond || RPMBUILD_MACROS.contains(&name)
+    numbered || RPMBUILD_MACROS.contains(&name)
+}
+
+/// The `%{with_x}` of `%bcond`, and those of `--with`, which only some builds
+/// define.
+fn build_option(name: &str) -> bool {
+    ["with_", "without_", "_with_", "_without_"].iter().any(|p| name.starts_with(p))
 }
 
 /// Whether the use of a macro is one specls is sure rpm expands.
@@ -439,8 +452,8 @@ date +%Y%m%d %SOURCE0 %{_bindir} %make_buidl %{with_tests}
 * Mon Jan 01 2024 A <a@b> - 1-1
 - %{inchangelog}
 ";
-        let known: HashSet<String> =
-            ["_bindir", "defined", "expand", "lua"].into_iter().map(String::from).collect();
+        let known: HashMap<String, Option<String>> =
+            ["_bindir", "defined", "expand", "lua"].map(|name| (name.into(), None)).into();
         let found = |text: &str| -> Vec<(u32, String)> {
             let d = crate::document::tests::doc(text);
             undefined_macros(&d, &known)

@@ -34,6 +34,7 @@ editor that speaks LSP, and comes as an extension for VS Code.
   explanations, and the version of the dependencies.
 - **Code actions**: specls fixes findings, suppresses those you accept, declares patch files, and adds changelog
   entries.
+- **Inactive code**: specls fades the branches of the `%if` that the build skips, like rust-analyzer does.
 - **Containers**: `--container IMAGE` runs specls in a container of the distribution of your specs, with its macros,
   its linter and its repositories.
 
@@ -190,6 +191,11 @@ Other actions:
 
 ### Highlighting and structure
 
+- **Inactive code** is faded, like rust-analyzer does: the branches of an `%if`, `%ifarch` or `%ifos` whose condition
+  is false, and those after a branch that is taken. specls evaluates the conditions like rpm, with the macros of the
+  spec, those of the system it runs in, and the defaults of `%bcond`. In a container of the target distribution, the
+  branches are those of that distribution. specls fades only the branches it is sure of: a macro defined with code, or
+  in a branch it can't evaluate, leaves the conditions using it alone. The hover tells why the code is inactive.
 - **Semantic tokens** highlight the spec with the `highlights.scm` of the grammar, the one of Neovim and Helix, for the
   editors that color with the server, like VS Code. The editor's grammar highlights the shell code of the scriptlets.
 - **Outline** lists the sections, with the macros each defines, including those in conditionals.

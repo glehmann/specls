@@ -133,7 +133,7 @@ pub fn lint_loop(
         eprintln!("specls: loading the spec grammar: {e}");
     }
     // The macros rpm defines, for the undefined ones, once asked for.
-    let mut rpm_macros: Option<Option<HashSet<String>>> = None;
+    let mut rpm_macros: Option<Option<HashMap<String, Option<String>>>> = None;
     // The linter's findings, then specls's own.
     let mut run = |uri: &Uri, version: Option<i32>, text: &str| {
         let mut diagnostics = lint(uri, text, config).unwrap_or_else(|e| {
@@ -142,7 +142,7 @@ pub fn lint_loop(
         });
         let doc = Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
         let rpm_macros = rpm_macros.get_or_insert_with(|| {
-            crate::sysmacros::defined_names()
+            crate::sysmacros::defined()
                 .map_err(|e| eprintln!("specls: reading rpm's macros: {e:#}"))
                 .ok()
         });

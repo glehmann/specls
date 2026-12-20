@@ -7,6 +7,7 @@
 mod actions;
 mod checks;
 mod completion;
+mod conditions;
 mod container;
 mod document;
 mod hints;
