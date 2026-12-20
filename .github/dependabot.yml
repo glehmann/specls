@@ -30,6 +30,17 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+    # The extension runs in VS Code 1.82 and later, its engines.vscode, with
+    # Node 18. vscode-languageclient 10 and later need VS Code 1.91, and the
+    # types must not offer what 1.82 lacks: vsce refuses @types/vscode newer
+    # than engines.vscode.
+    ignore:
+      - dependency-name: "@types/vscode"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vscode-languageclient"
+        update-types: ["version-update:semver-major"]
     groups:
       vscode-deps:
         patterns:
