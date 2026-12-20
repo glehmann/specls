@@ -114,7 +114,8 @@ enum TokenType {
        dependency name, without blanks between them */
     MACRO_JOIN,
     /* Newline token for explicit line termination */
-    NEWLINE /**< Newline character for line-sensitive contexts */
+    NEWLINE,    /**< Newline character for line-sensitive contexts */
+    END_OF_FILE /**< Empty token at the end of the file */
 };
 
 /**
@@ -126,9 +127,8 @@ enum TokenType {
  * the same content for each nested conditional.
  */
 struct Scanner {
-    bool lookahead_cache_valid;   /**< Whether cached result is valid */
-    bool lookahead_has_section;   /**< Cached result: found section keyword? */
-    bool lookahead_section_first; /**< Cached result: body starts with one? */
+    bool lookahead_cache_valid; /**< Whether cached result is valid */
+    bool lookahead_has_section; /**< Cached result: found section keyword? */
 };
 
 /**
@@ -662,23 +662,21 @@ typedef bool (*keyword_checker_fn)(const char *, size_t);
  *
  * @param lexer The Tree-sitter lexer (position will be restored)
  * @param checker Function to check if a keyword matches
- * @param keyword_first If not NULL, set to whether the first line of content
- *        of the body, after the line of the %if, but comments and
- *        conditionals, is a matching keyword (true when there is none)
+ * @param nestable If not NULL, a matching keyword that it also matches is
+ *        ignored after a line of script content: its section then starts
+ *        inside the conditional. Comments, %dnl, macro definitions and
+ *        conditionals are not script content.
  * @return true if the body contains matching keywords, false otherwise
  */
 static bool conditional_body_has_keyword(TSLexer *lexer,
                                          keyword_checker_fn checker,
-                                         bool *keyword_first)
+                                         keyword_checker_fn nestable)
 {
     /* Track nesting depth of conditionals */
     int32_t nesting = 1; /* We're already inside one %if */
     int32_t lines_scanned = 0;
     bool at_line_start = true;
-    bool decided = false;
-    if (keyword_first) {
-        *keyword_first = true;
-    }
+    bool after_script = false;
 
     /* Scan character by character, looking for matching keywords */
     while (!lexer->eof(lexer) && lines_scanned < MAX_LOOKAHEAD_LINES) {
@@ -701,13 +699,9 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
             continue;
         }
 
-        /* The first line of content: a comment does not count */
-        if (at_line_start && lines_scanned > 0 && !decided && c != '%' &&
-            c != '#') {
-            decided = true;
-            if (keyword_first) {
-                *keyword_first = false;
-            }
+        /* A line that starts with neither % nor # is script content */
+        if (at_line_start && lines_scanned > 0 && c != '%' && c != '#') {
+            after_script = true;
         }
 
         if (c == '%' && at_line_start) {
@@ -743,23 +737,27 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
                     nesting++;
                 }
                 /* Check using the provided checker function */
-                else if (checker(id_buf, id_len)) {
-                    if (!decided && lines_scanned > 0 && keyword_first) {
-                        *keyword_first = true;
-                    }
+                else if (checker(id_buf, id_len) &&
+                         !(after_script && nestable &&
+                           nestable(id_buf, id_len))) {
                     return true;
                 }
-                /* Another macro starts the content, unless a conditional */
-                else if (lines_scanned > 0 && !decided &&
+                /* Any other macro is script content */
+                else if (lines_scanned > 0 &&
                          !strequal("else", id_buf, id_len) &&
                          !strequal("elif", id_buf, id_len) &&
                          !strequal("elifarch", id_buf, id_len) &&
-                         !strequal("elifos", id_buf, id_len)) {
-                    decided = true;
-                    if (keyword_first) {
-                        *keyword_first = false;
-                    }
+                         !strequal("elifos", id_buf, id_len) &&
+                         !strequal("dnl", id_buf, id_len) &&
+                         !strequal("global", id_buf, id_len) &&
+                         !strequal("define", id_buf, id_len) &&
+                         !strequal("undefine", id_buf, id_len)) {
+                    after_script = true;
                 }
+            }
+            /* A macro like %{name} or %(cmd) is script content */
+            else if (lines_scanned > 0) {
+                after_script = true;
             }
             at_line_start = false;
         } else {
@@ -778,18 +776,19 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
  *
  * Used to determine if a conditional inside a scriptlet is top-level
  * (contains sections like %files, %package) or scriptlet-level.
+ * Sections matched by nestable may start inside a scriptlet-level
+ * conditional, after its script lines.
  */
-static bool conditional_body_has_section(TSLexer *lexer, bool *section_first)
+static bool conditional_body_has_section(TSLexer *lexer,
+                                         keyword_checker_fn nestable)
 {
-    return conditional_body_has_keyword(lexer,
-                                        is_section_keyword,
-                                        section_first);
+    return conditional_body_has_keyword(lexer, is_section_keyword, nestable);
 }
 
 /**
  * @brief Check if a string matches a section keyword other than files
  */
-static bool is_non_files_section_keyword(const char *str, size_t len)
+static bool is_other_section_keyword(const char *str, size_t len)
 {
     return is_scriptlet_keyword(str, len) || is_subsection_keyword(str, len);
 }
@@ -801,11 +800,9 @@ static bool is_non_files_section_keyword(const char *str, size_t len)
  * files context. %files can contain nested %files but not scriptlets or
  * subsections like %package and %description.
  */
-static bool conditional_body_has_non_files_section(TSLexer *lexer)
+static bool conditional_body_has_other_section(TSLexer *lexer)
 {
-    return conditional_body_has_keyword(lexer,
-                                        is_non_files_section_keyword,
-                                        NULL);
+    return conditional_body_has_keyword(lexer, is_other_section_keyword, NULL);
 }
 
 /**
@@ -963,16 +960,16 @@ static bool scan_macro(TSLexer *lexer, const bool *valid_symbols)
  */
 static bool conditional_body_has_section_cached(struct Scanner *scanner,
                                                 TSLexer *lexer,
-                                                bool *section_first)
+                                                keyword_checker_fn nestable)
 {
-    if (!scanner->lookahead_cache_valid) {
-        scanner->lookahead_has_section =
-            conditional_body_has_section(lexer,
-                                         &scanner->lookahead_section_first);
-        scanner->lookahead_cache_valid = true;
+    if (scanner->lookahead_cache_valid) {
+        return scanner->lookahead_has_section;
     }
-    *section_first = scanner->lookahead_section_first;
-    return scanner->lookahead_has_section;
+
+    bool result = conditional_body_has_section(lexer, nestable);
+    scanner->lookahead_cache_valid = true;
+    scanner->lookahead_has_section = result;
+    return result;
 }
 
 /**
@@ -1057,7 +1054,7 @@ select_conditional_token_type(struct Scanner *scanner,
      * subpkg ... %endif).
      */
     if (ctx->files_valid && ctx->top_valid) {
-        if (conditional_body_has_non_files_section(lexer)) {
+        if (conditional_body_has_other_section(lexer)) {
             /* Body contains another section - use top-level */
             return ctx->top;
         }
@@ -1089,18 +1086,21 @@ select_conditional_token_type(struct Scanner *scanner,
 
     /* Ambiguous: top + subsection or top + scriptlet - use lookahead */
     if (ctx->top_valid && (ctx->subsection_valid || ctx->scriptlet_valid)) {
-        bool section_first;
-        bool has_section =
-            conditional_body_has_section_cached(scanner, lexer, &section_first);
+        /*
+         * In a scriptlet, the scriptlet sections may start in the
+         * conditional after script lines, like %generate_buildrequires in
+         * the %else of a %prep
+         */
+        bool has_section = conditional_body_has_section_cached(
+            scanner,
+            lexer,
+            ctx->scriptlet_valid && !ctx->subsection_valid
+                ? is_scriptlet_keyword
+                : NULL);
         /* Invalidate cache for next conditional */
         scanner->lookahead_cache_valid = false;
-        /*
-         * Body contains sections - use top-level, but in a scriptlet when
-         * the body starts with its script: the sections then start in the
-         * conditional, like %generate_buildrequires in the %else of a %prep
-         */
-        if (has_section &&
-            (section_first || ctx->subsection_valid || !ctx->scriptlet_valid)) {
+        if (has_section) {
+            /* Body contains sections - use top-level */
             return ctx->top;
         }
         /* Body doesn't contain sections - use context-specific token */
@@ -1456,6 +1456,21 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
      * SCRIPT_CODE) are valid - they need to capture whitespace as content.
      */
     if (!valid_symbols[EXPAND_CODE] && !valid_symbols[SCRIPT_CODE]) {
+        /*
+         * Only skip blanks before the end of the file: the grammar ends the
+         * line itself when there is a newline.
+         */
+        if (valid_symbols[END_OF_FILE]) {
+            while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+                lexer->advance(lexer, true);
+            }
+            if (lexer->eof(lexer)) {
+                lexer->mark_end(lexer);
+                lexer->result_symbol = END_OF_FILE;
+                return true;
+            }
+        }
+
         while (isspace(lexer->lookahead)) {
             if (lexer->lookahead == '\n') {
                 if (valid_symbols[NEWLINE]) {
@@ -1634,16 +1649,15 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
  */
 static inline unsigned rpmspec_serialize(struct Scanner *scanner, char *buffer)
 {
-    /* Serialize the lookahead cache (3 bytes) */
-    if (3 > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    /* Serialize the lookahead cache (2 bytes) */
+    if (2 > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
         return 0;
     }
 
     buffer[0] = scanner->lookahead_cache_valid ? 1 : 0;
     buffer[1] = scanner->lookahead_has_section ? 1 : 0;
-    buffer[2] = scanner->lookahead_section_first ? 1 : 0;
 
-    return 3;
+    return 2;
 }
 
 /**
@@ -1664,16 +1678,14 @@ static inline void rpmspec_deserialize(struct Scanner *scanner,
     /* Clear cache by default */
     scanner->lookahead_cache_valid = false;
     scanner->lookahead_has_section = false;
-    scanner->lookahead_section_first = false;
 
-    if (length < 3) {
+    if (length < 2) {
         return;
     }
 
     /* Deserialize the lookahead cache */
     scanner->lookahead_cache_valid = buffer[0] != 0;
     scanner->lookahead_has_section = buffer[1] != 0;
-    scanner->lookahead_section_first = buffer[2] != 0;
 }
 
 /**
