@@ -131,6 +131,94 @@ const FILES_DIRECTIVES: &[&str] = &[
     "%caps(",
 ];
 
+/// rpm's macros listing architectures, like `%{ix86}`.
+const ARCH_MACROS: &[&str] = &[
+    "alpha",
+    "arm",
+    "arm32",
+    "arm64",
+    "ix86",
+    "loongarch64",
+    "mips",
+    "mips32",
+    "mips64",
+    "mipseb",
+    "mipsel",
+    "power64",
+    "riscv",
+    "riscv128",
+    "riscv32",
+    "riscv64",
+    "sparc",
+    "x86_64",
+];
+
+/// The architectures of rpm's architecture macros, and the others it knows.
+const ARCHES: &[&str] = &[
+    "aarch64",
+    "alpha",
+    "alphaev56",
+    "alphaev6",
+    "alphaev67",
+    "amd64",
+    "armv3l",
+    "armv4b",
+    "armv4l",
+    "armv4tl",
+    "armv5tejl",
+    "armv5tel",
+    "armv5tl",
+    "armv6hl",
+    "armv6l",
+    "armv7hl",
+    "armv7hnl",
+    "armv7l",
+    "armv8hcnl",
+    "armv8hl",
+    "armv8hnl",
+    "armv8l",
+    "athlon",
+    "em64t",
+    "geode",
+    "i386",
+    "i486",
+    "i586",
+    "i686",
+    "ia64",
+    "loongarch64",
+    "m68k",
+    "mips",
+    "mips64",
+    "mips64el",
+    "mips64r6",
+    "mips64r6el",
+    "mipsel",
+    "mipsr6",
+    "mipsr6el",
+    "noarch",
+    "pentium3",
+    "pentium4",
+    "ppc",
+    "ppc64",
+    "ppc64le",
+    "ppc64p7",
+    "riscv128",
+    "riscv32",
+    "riscv64",
+    "s390",
+    "s390x",
+    "sparc",
+    "sparc64",
+    "sparc64v",
+    "sparcv8",
+    "sparcv9",
+    "sparcv9v",
+    "x86_64",
+    "x86_64_v2",
+    "x86_64_v3",
+    "x86_64_v4",
+];
+
 /// Where the word being typed starts, and how.
 struct Typed {
     /// Where the item's text starts: at the `%` for `%name`, after the brace
@@ -201,12 +289,15 @@ pub fn complete(
     doc: &Document,
     position: Position,
     manual: Option<&Manual>,
-    system_macros: impl FnOnce() -> Vec<String>,
+    system_macros: impl Fn() -> Vec<String>,
 ) -> Vec<CompletionItem> {
     if doc.line(position.line as usize).trim_start().starts_with('#') {
         return Vec::new();
     }
     if let Some(items) = patch_files(doc, position) {
+        return items;
+    }
+    if let Some(items) = arches(doc, position, &system_macros) {
         return items;
     }
     let typed = typed(doc, position);
@@ -316,6 +407,64 @@ fn patch_files(doc: &Document, position: Position) -> Option<Vec<CompletionItem>
     )
 }
 
+/// After `%ifarch`, `%ifnarch` and `%elifarch`, and the `BuildArch`,
+/// `ExclusiveArch` and `ExcludeArch` tags, the architectures and rpm's
+/// macros listing them, those it defines.
+fn arches(
+    doc: &Document,
+    position: Position,
+    system_macros: impl Fn() -> Vec<String>,
+) -> Option<Vec<CompletionItem>> {
+    let line_offset = doc.offset(Position::new(position.line, 0));
+    let before = &doc.line(position.line as usize)[..doc.offset(position) - line_offset];
+    let trimmed = before.trim_start();
+    let conditional = ["%ifarch", "%ifnarch", "%elifarch"]
+        .iter()
+        .find_map(|k| trimmed.strip_prefix(k))
+        .filter(|rest| rest.starts_with([' ', '\t']));
+    let tag = trimmed.split_once(':').filter(|(tag, _)| {
+        ["buildarch", "exclusivearch", "excludearch"]
+            .contains(&tag.trim_end().to_lowercase().as_str())
+    });
+    if conditional.is_none() && tag.is_none() {
+        return None;
+    }
+    let mut start = before.rfind([' ', '\t', ',', ':']).map_or(0, |i| i + 1);
+    let word = &before[start..];
+    // After `%{`, the name alone.
+    let brace = word.starts_with("%{");
+    if brace {
+        start += 2;
+    }
+    let range = doc.range(line_offset + start..doc.offset(position));
+    let item = |label: String, kind, insert: String, filter: String| CompletionItem {
+        label,
+        kind: Some(kind),
+        filter_text: Some(filter),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(range, insert))),
+        ..Default::default()
+    };
+    let mut items = Vec::new();
+    if !word.starts_with('%') {
+        let arches = ARCHES.iter().filter(|a| tag.is_some() || **a != "noarch");
+        items.extend(arches.map(|a| {
+            item(a.to_string(), CompletionItemKind::ENUM_MEMBER, a.to_string(), a.to_string())
+        }));
+    }
+    let defined = system_macros();
+    let macros =
+        ARCH_MACROS.iter().filter(|m| defined.is_empty() || defined.iter().any(|d| d == *m));
+    items.extend(macros.map(|m| {
+        let (insert, filter) = match (brace, word.starts_with('%')) {
+            (true, _) => (m.to_string(), m.to_string()),
+            (false, true) => (format!("%{{{m}}}"), format!("%{m}")),
+            (false, false) => (format!("%{{{m}}}"), m.to_string()),
+        };
+        item(format!("%{{{m}}}"), CompletionItemKind::VARIABLE, insert, filter)
+    }));
+    Some(items)
+}
+
 fn local_macros(doc: &Document) -> Vec<String> {
     macros::occurrences(doc).into_iter().filter(|o| o.definition).map(|o| o.name).collect()
 }
@@ -396,6 +545,47 @@ Text %sr
         let found = labels(8, 8);
         assert!(found.contains(&"%srcname".to_string()));
         assert!(!found.contains(&"%package".to_string()));
+    }
+
+    #[test]
+    fn architectures_complete_after_arch_keywords_and_tags() {
+        let d = doc("\
+BuildArch: no
+ExclusiveArch: x86_64, aa
+%prep
+%ifarch x86
+%ifnarch %{ar
+%elifarch %ix
+%ifarchx
+Requires: x8
+");
+        let items = |line, character| {
+            complete(&d, Position::new(line, character), None, || vec!["ix86".into(), "arm".into()])
+        };
+        let labels = |line, character| -> Vec<String> {
+            items(line, character).into_iter().map(|i| i.label).collect()
+        };
+        let edit = |line, character, label: &str| {
+            let items = items(line, character);
+            let item = items.iter().find(|i| i.label == label).unwrap();
+            let Some(CompletionTextEdit::Edit(edit)) = &item.text_edit else { panic!() };
+            (edit.range.start.character, edit.new_text.clone())
+        };
+        // Noarch in the tags only, and rpm's macros it defines.
+        assert!(labels(0, 13).contains(&"noarch".to_string()));
+        assert!(!labels(3, 11).contains(&"noarch".to_string()));
+        assert!(labels(3, 11).contains(&"%{ix86}".to_string()));
+        assert!(!labels(3, 11).contains(&"%{riscv}".to_string()));
+        assert_eq!(edit(1, 25, "aarch64"), (23, "aarch64".to_string()));
+        assert_eq!(edit(3, 11, "x86_64"), (8, "x86_64".to_string()));
+        assert_eq!(edit(3, 11, "%{ix86}"), (8, "%{ix86}".to_string()));
+        // After %{, the name alone, and after %, the macros only.
+        assert_eq!(edit(4, 13, "%{arm}"), (11, "arm".to_string()));
+        assert_eq!(labels(5, 13), ["%{arm}", "%{ix86}"]);
+        assert_eq!(edit(5, 13, "%{ix86}"), (10, "%{ix86}".to_string()));
+        // Not in other keywords and tags.
+        assert!(!labels(6, 8).contains(&"x86_64".to_string()));
+        assert!(!labels(7, 12).contains(&"x86_64".to_string()));
     }
 
     #[test]

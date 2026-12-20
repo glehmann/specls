@@ -100,6 +100,9 @@ when chosen, has rpm parse the spec.
   - section, scriptlet, conditional and macro definition keywords after `%`
     at the start of a line, and the directives of `%files` in it;
   - macro names after `%` and `%{`, those of the spec and rpm's;
+  - architectures after `%ifarch`, `%ifnarch` and `%elifarch`, and in the
+    `BuildArch`, `ExclusiveArch` and `ExcludeArch` tags, with rpm's macros
+    listing them, like `%{ix86}`;
   - nothing in comments and the changelog.
 - **Links**:
   - `Source` and `Patch` tags, and the entries of `%sourcelist` and
