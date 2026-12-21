@@ -30,8 +30,8 @@ editor that speaks LSP, and comes as an extension for VS Code.
 - **Completion**: specls completes tags, sections, macros, architectures, and the package names of the dependencies.
 - **Navigation**: go to definition, references and rename work on macros, subpackages and packages, across the specs of
   the workspace.
-- **Hover and inlay hints**: specls shows the values of the macros, rpm's manual for the tags and sections, rpmlint's
-  explanations, and the version of the dependencies.
+- **Hover and inlay hints**: specls shows the values of the macros, what rpm expands them to in a container, rpm's
+  manual for the tags and sections, rpmlint's explanations, and the version of the dependencies.
 - **Code actions**: specls fixes findings, suppresses those you accept, declares patch files, adds changelog entries,
   and bumps the release.
 - **Inactive code**: specls fades the branches of the `%if` that the build skips, like rust-analyzer does.
@@ -168,6 +168,11 @@ Hover shows:
 - rpm's manual (`spec.md`) for the tags, sections, scriptlets, conditionals and `%files` directives;
 - the value of a macro, when the spec's simple macros resolve it, then its definition. The definition comes from the
   spec, its tag, or rpm's macro files, with the file it is in;
+- in a container, what rpm expands a macro to, at its place in the spec: specls runs `rpmspec -P` on the buffer, with
+  the macro echoed before its line. This runs the shell and Lua code of the spec, and gives the values that the simple
+  macros can't, like those of `%{buildroot}` or `%configure`. rpm expands nothing in the branches that the build skips,
+  and the hover says so. Out of a container, the macros of the host may not be those of the distribution of the spec,
+  so the hover advises `--container` instead, when the spec's simple macros don't resolve the macro;
 - the version and summary of a dependency that the workspace doesn't build, or of the package that provides it, like
   `pkgconfig(glib-2.0)`.
 
@@ -221,6 +226,9 @@ Other actions:
   the action is **Update to the version** instead: `Release` becomes `1`, followed by the macros it ends with, and the
   entry says "Update to" the version. specls bumps nothing with `%autorelease`. These are the rules of `xcraft bump`;
   for the tools that bump the release their way, like xcraft, `--no-bump` hides the action.
+- **Show the spec as rpm sees it**: specls writes the output of `rpmspec -P`, with the macros expanded and the
+  conditionals resolved, to a read-only file in `--macro-cache`, and the editor opens it. This needs a container, like
+  the hover of what rpm expands a macro to.
 
 ### Highlighting and structure
 
@@ -280,7 +288,7 @@ A container also keeps the code of the specs that rpm runs away from your system
 podman is not installed.
 
 At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
-installs rpmlint and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the completion
+installs rpmlint, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the completion
 of the package names and `package-not-found`. This takes about a minute. specls answers the editor at once, so the
 editor doesn't give up, and serves the specs once the image is ready. Run in a terminal, the command only builds the
 image. specls builds the image again when `IMAGE` changes, like after a `podman pull`, and then removes the previous

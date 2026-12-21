@@ -10,6 +10,7 @@ mod completion;
 mod conditions;
 mod container;
 mod document;
+mod expand;
 mod hints;
 mod hover;
 mod links;
@@ -26,6 +27,7 @@ mod sysmacros;
 mod workspace;
 
 use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -34,13 +36,13 @@ use anyhow::{Result, anyhow};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-    Notification as _, PublishDiagnostics,
+    Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{
     CodeActionRequest, Completion, DocumentHighlightRequest, DocumentLinkRequest,
     DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, GotoDefinition, HoverRequest,
     InlayHintRequest, PrepareRenameRequest, References, RegisterCapability, Rename, Request as _,
-    SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
+    SemanticTokensFullRequest, ShowDocument, SignatureHelpRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::{
     CodeActionProviderCapability, CompletionOptions, CompletionResponse, Diagnostic,
@@ -138,6 +140,18 @@ impl Spec {
         }));
         Self { packages, symbols }
     }
+}
+
+/// What rpm expands a macro to, if it reaches its line, or why it failed.
+type Expansion = Result<Option<String>, String>;
+
+/// The advice to run specls in a container, for rpm's values.
+const ADVICE: &str = "specls shows what rpm expands the macros to when it runs in a container of the \
+                      distribution of the spec: run it with `--container IMAGE`.";
+
+fn show_message(typ: lsp_types::MessageType, message: &str) -> Message {
+    let params = lsp_types::ShowMessageParams { typ, message: message.into() };
+    Notification::new(ShowMessage::METHOD.into(), params).into()
 }
 
 /// Publish the diagnostics of a document, of a version, and keep them.
@@ -241,6 +255,12 @@ fn main() -> Result<()> {
     }
     let mut server =
         Server::new(jobs, options, repos, lint_config, diagnostics, workspace, publish)?;
+    let sender = connection.sender.clone();
+    server.client = Box::new(move |message| {
+        let _ = sender.send(message);
+    });
+    let window = params.capabilities.window.as_ref();
+    server.show_document = window.and_then(|w| w.show_document.as_ref()).is_some_and(|s| s.support);
     for message in &connection.receiver {
         match message {
             Message::Request(request) => {
@@ -288,7 +308,7 @@ fn capabilities() -> ServerCapabilities {
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
         execute_command_provider: Some(ExecuteCommandOptions {
-            commands: vec![actions::SUPPRESS.into()],
+            commands: vec![actions::SUPPRESS.into(), actions::PREPROCESS.into()],
             ..Default::default()
         }),
         completion_provider: Some(CompletionOptions {
@@ -347,6 +367,12 @@ struct Server {
     /// What the specs on disk hold, read once until they change.
     specs: HashMap<PathBuf, Spec>,
     publish: Publish,
+    /// What rpm expands the macros to, by document, version, line and macro.
+    expansions: HashMap<(String, i32, usize, String), Expansion>,
+    /// Sends a message to the editor.
+    client: Box<dyn Fn(Message)>,
+    /// Whether the editor opens the documents specls asks it to.
+    show_document: bool,
 }
 
 impl Server {
@@ -376,6 +402,9 @@ impl Server {
             workspace,
             specs: HashMap::new(),
             publish,
+            expansions: HashMap::new(),
+            client: Box::new(|_| {}),
+            show_document: false,
         })
     }
 
@@ -408,6 +437,9 @@ impl Server {
             }
         }
 
+        if let Some((text, line)) = expand::target(self.doc(uri)?, position) {
+            parts.extend(self.rpm_value(uri, position, &text, line));
+        }
         let doc = self.doc(uri)?;
         parts.extend(
             patches::at(doc, position).iter().filter_map(|(n, p)| patches::describe(*n, p)),
@@ -503,6 +535,89 @@ impl Server {
             }
         }
         locations
+    }
+
+    /// What rpm expands `text` to, before the line `line` of the spec `uri`, in
+    /// Markdown, unless it is the simple value of the macro at `position`, or
+    /// else, out of a container, the advice to run in one.
+    fn rpm_value(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+        text: &str,
+        line: usize,
+    ) -> Option<String> {
+        // The field, rather than doc(), for the borrow of the expansions.
+        let doc = self.docs.get(uri.as_str())?;
+        let simple = macros::name_at(doc, position).and_then(|n| hints::value(doc, &n));
+        if !container::inside() {
+            return simple.is_none().then(|| ADVICE.to_string());
+        }
+        let key = (uri.as_str().to_string(), doc.version, line, text.to_string());
+        if self.expansions.len() > 100 {
+            self.expansions.clear();
+        }
+        let value = self
+            .expansions
+            .entry(key)
+            .or_insert_with(|| expand::value(doc, text, line).map_err(|e| format!("{e:#}")));
+        match value {
+            // The hover shows the simple value already.
+            Ok(Some(value)) if simple.as_ref() == Some(value) => None,
+            Ok(Some(value)) if value.contains('\n') => {
+                Some(format!("rpm expands `{text}` to:\n\n```\n{value}\n```"))
+            }
+            Ok(Some(value)) if value.is_empty() => Some(format!("rpm expands `{text}` to nothing")),
+            Ok(Some(value)) => Some(format!("rpm expands `{text}` to `{value}`")),
+            Ok(None) => {
+                Some(format!("rpm doesn't expand `{text}` here: the build skips this line"))
+            }
+            Err(e) => {
+                eprintln!("specls: expanding {text}: {e}");
+                None
+            }
+        }
+    }
+
+    /// Show the spec `uri` as rpm sees it: specls writes the output of
+    /// `rpmspec -P` under the macro cache, which the editor sees, read-only,
+    /// for the editor to open it.
+    fn show_preprocessed(&mut self, uri: &Uri) -> Result<()> {
+        let doc = self.doc(uri)?;
+        if !container::inside() {
+            (self.client)(show_message(lsp_types::MessageType::INFO, ADVICE));
+            return Ok(());
+        }
+        let cache = self.macro_cache.as_ref().ok_or_else(|| {
+            anyhow!("specls needs --macro-cache to share the spec rpm sees with the editor")
+        })?;
+        let path = links::doc_path(doc).ok_or_else(|| anyhow!("not a file"))?;
+        let copy = cache.join("preprocessed").join(path.strip_prefix("/").unwrap_or(&path));
+        let text = expand::preprocessed(doc)?;
+        if let Some(dir) = copy.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        if copy.exists() {
+            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644))?;
+        }
+        std::fs::write(&copy, text)?;
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o444))?;
+        let uri =
+            links::file_uri(&copy).ok_or_else(|| anyhow!("not a path: {}", copy.display()))?;
+        if self.show_document {
+            let params = lsp_types::ShowDocumentParams {
+                uri,
+                external: None,
+                take_focus: Some(true),
+                selection: None,
+            };
+            let id = RequestId::from(format!("specls-show-{}", copy.display()));
+            (self.client)(Request::new(id, ShowDocument::METHOD.into(), params).into());
+        } else {
+            let message = format!("The spec as rpm sees it is in {}", copy.display());
+            (self.client)(show_message(lsp_types::MessageType::INFO, &message));
+        }
+        Ok(())
     }
 
     /// The options of the parametric macro `name`: those of its definition in
@@ -642,6 +757,12 @@ impl Server {
                 Ok(Some(found))
             }),
             ExecuteCommand::METHOD => self.respond::<ExecuteCommand>(request, |s, p| {
+                if p.command == actions::PREPROCESS {
+                    let uri = p.arguments.first().and_then(|u| u.as_str()?.parse().ok());
+                    let uri = uri.ok_or_else(|| anyhow!("{} takes a spec's URI", p.command))?;
+                    s.show_preprocessed(&uri)?;
+                    return Ok(None);
+                }
                 let [path, filter] = p.arguments.as_slice() else {
                     return Err(anyhow!("{} takes a path and a filter", p.command));
                 };

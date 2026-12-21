@@ -16,14 +16,17 @@ use anyhow::{Context, Result, bail};
 use lsp_server::{Message, Response};
 
 /// Installs what the image lacks, with the package manager it has, and fills its cache. `$need`
-/// is the linter to install, when the image lacks it. Without it in the repositories, like with
-/// XCP-ng 8.3, specls runs without linter.
+/// lists the packages to install, when the image lacks them: the linter, and rpm-build for
+/// rpmspec. They are installed one by one, for one missing in the repositories, like rpmlint
+/// with XCP-ng 8.3, not to keep the others out: specls then runs without it.
 const SETUP: &str = "\
-if command -v dnf >/dev/null; then { ${need:+dnf -y install $need} || true; } \
+if command -v dnf >/dev/null; then for p in $need; do dnf -y install $p || true; done \
   && { test -e /usr/share/doc/rpm/spec.md || dnf -y --setopt=tsflags= reinstall rpm || true; } \
   && dnf makecache; \
-elif command -v yum >/dev/null; then { ${need:+yum -y install $need} || true; } && yum makecache; \
-elif command -v zypper >/dev/null; then { ${need:+zypper -n install $need} || true; } && zypper -n refresh; \
+elif command -v yum >/dev/null; then for p in $need; do yum -y install $p || true; done \
+  && yum makecache; \
+elif command -v zypper >/dev/null; then for p in $need; do zypper -n install $p || true; done \
+  && zypper -n refresh; \
 fi";
 
 /// Whether specls runs in a container, of podman or docker: its macros, its linter and its repositories are
@@ -130,7 +133,8 @@ fn derived_image(engine: &str, image: &str, rpmlint: bool) -> Result<String> {
             inspect(image).context(format!("no image {image}"))?
         }
     };
-    let need = if rpmlint { "$(command -v rpmlint >/dev/null || echo rpmlint)" } else { "" };
+    let linter = if rpmlint { "$(command -v rpmlint >/dev/null || echo rpmlint) " } else { "" };
+    let need = format!("\"{linter}$(command -v rpmspec >/dev/null || echo rpm-build)\"");
     let labels = [format!("label=specls.base={image}"), format!("label=specls.rpmlint={rpmlint}")];
     let containerfile = format!(
         "FROM {image}\nLABEL specls.base=\"{image}\" specls.rpmlint={rpmlint}\nRUN need={need}; {SETUP}\n"

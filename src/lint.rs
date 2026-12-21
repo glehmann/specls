@@ -338,19 +338,29 @@ fn rpmcrab(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
 /// directory of its own linking to the other files of the spec's, its
 /// sources, for `%include %{SOURCE1}`: the directory is replaced by the
 /// spec's in the details.
-fn rpmlint(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
-    let name = path.file_name().ok_or_else(|| anyhow!("no file name"))?.to_string_lossy();
+/// A copy of `text`, the buffer of the spec at `path`, in a new directory
+/// named after `tag`, of links to the other files beside the spec, for
+/// `%include %{SOURCE1}`: the directory and the copy.
+pub fn buffer_copy(path: &Path, text: &str, tag: &str) -> Result<(PathBuf, PathBuf)> {
+    let name = path.file_name().ok_or_else(|| anyhow!("no file name"))?;
     let spec_dir = path.parent().ok_or_else(|| anyhow!("no directory"))?;
-    let dir = std::env::temp_dir().join(format!("specls-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("specls-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     for entry in std::fs::read_dir(spec_dir).into_iter().flatten().flatten() {
-        if entry.file_name() != path.file_name().unwrap_or_default() {
+        if entry.file_name() != name {
             let _ = std::os::unix::fs::symlink(entry.path(), dir.join(entry.file_name()));
         }
     }
-    let copy = dir.join(&*name);
+    let copy = dir.join(name);
     std::fs::write(&copy, text).with_context(|| format!("writing {}", copy.display()))?;
+    Ok((dir, copy))
+}
+
+fn rpmlint(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
+    let name = path.file_name().ok_or_else(|| anyhow!("no file name"))?.to_string_lossy();
+    let spec_dir = path.parent().ok_or_else(|| anyhow!("no directory"))?;
+    let (dir, copy) = buffer_copy(path, text, "lint")?;
     let output = Command::new("rpmlint").args(config.args(path)).arg(&copy).output();
     let _ = std::fs::remove_dir_all(&dir);
     let output = output.context("running rpmlint")?;

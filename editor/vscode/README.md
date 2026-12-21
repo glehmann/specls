@@ -16,6 +16,8 @@ a language server for them:
   files too;
 - the subject, author and changed files of the patches on hover;
 - actions adding a changelog entry, or bumping the release with one;
+- in a container, what rpm expands the macros to on hover, and the spec as
+  rpm sees it, after `rpmspec -P`;
 - highlighting from the tree-sitter grammar of the specs, with the shell
   code of the scriptlets highlighted as shell;
 - the branches of the `%if` that the build skips, faded.

@@ -1,5 +1,6 @@
 //! Code actions: fix or suppress a finding of the linter, declare the patch
-//! files, add a changelog entry, and bump the release.
+//! files, add a changelog entry, bump the release, and show the spec as rpm
+//! sees it.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -36,8 +37,19 @@ pub fn actions(
     if bump {
         actions.extend(bump_release(doc, &date, &packager).map(CodeActionOrCommand::CodeAction));
     }
+    let title = "Show the spec as rpm sees it".to_string();
+    let arguments = vec![serde_json::Value::String(doc.uri.as_str().into())];
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: title.clone(),
+        kind: Some(CodeActionKind::SOURCE),
+        command: Some(lsp_types::Command::new(title, PREPROCESS.into(), Some(arguments))),
+        ..Default::default()
+    }));
     actions
 }
+
+/// The command showing the spec as rpm sees it, after `rpmspec -P`.
+pub const PREPROCESS: &str = "specls.preprocess";
 
 /// Fix a finding of the linter, on its line, when the line still holds what
 /// it is about: the findings come after the changes of the buffer.
