@@ -369,7 +369,8 @@ CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unkn
 and the crates of `specls-VERSION-vendor.tar.xz`, which the release workflow attaches to each release. Its `Version`
 must be the version of the release, like those of `Cargo.toml` and of the VS Code extension. COPR builds it with
 `.copr/Makefile`, which the release workflow triggers through the webhook of the `COPR_WEBHOOK` secret. OBS builds it
-with a source service, which takes the spec from `main` and downloads the sources of the release.
+with a source service, which takes the spec from `main` and downloads the sources of the release. The release workflow
+runs that service with the token of the `OBS_TOKEN` secret.
 
 `cargo xtask release VERSION` makes a release: it sets the version of the crate, of the VS Code extension and of the
 spec, with a changelog entry of git's user, runs the tests, then commits, tags and pushes to `main`.

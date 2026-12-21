@@ -69,6 +69,20 @@ jobs:
           else
             curl --fail --silent --show-error -X POST "$COPR_WEBHOOK"
           fi
+      # The packages of openSUSE, which OBS builds with a source service: it
+      # takes the spec from main and downloads the tarballs of the release.
+      # The token of the OBS_TOKEN secret runs the service of the package.
+      - name: Build the packages in OBS
+        env:
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "$OBS_TOKEN" ]; then
+            echo "no OBS_TOKEN secret: no build in OBS"
+          else
+            curl --fail --silent --show-error -X POST -H "Authorization: Token $OBS_TOKEN" \
+              https://api.opensuse.org/trigger/runservice
+          fi
     outputs:
       version: ${{ env.VERSION }}
 
