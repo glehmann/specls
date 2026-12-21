@@ -114,6 +114,7 @@ specls adds checks of its own, on what the linters don't see:
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
 | `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
 | `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
+| `package-not-found` | A dependency that neither the specs of the workspace nor the packages of the repositories provide, like a typo in a name, or a package of another distribution. |
 
 The patch checks skip what they can't be sure of, like sources whose macros are not simple.
 
@@ -128,6 +129,14 @@ The patch checks skip what they can't be sure of, like sources whose macros are 
 
 The macros are those of the system specls runs in. specls therefore reports as undefined the macros of the packages that
 are not installed, and those given to `rpmbuild` with `--define`.
+
+`package-not-found` runs only when the packages are those of the distribution of the specs: in a container, or with
+`--packages`. The repositories of the host may be those of another distribution. The check skips:
+
+- the names that the repositories don't list, like files, or that specs don't require by hand, like libraries;
+- the names with macros that are not simple;
+- the dependencies in the branches of conditionals that the build skips;
+- the whole spec when there are no packages, like in a container without the cache of its package manager.
 
 ### Completion
 
@@ -241,10 +250,11 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
 - `--rpmlintrc-dir DIR`: a directory of the filters of each package, `<package>.rpmlintrc`. The package is named after
   the directory of its spec. specls loads these filters after the rpmlintrc files beside the spec, and writes the
   suppressed findings there.
-- `--packages FILE`: the packages of the repositories, for completion and hover. specls reads the file again when it
-  changes. Its format is the output of `dnf repoquery` with this query format, written with real tabs, as dnf5 doesn't
-  read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, specls runs that query on dnf's cache,
-  once, without refreshing it: the packages are then those of the host's repositories, as of its last `dnf` run.
+- `--packages FILE`: the packages of the repositories, for completion, hover and `package-not-found`. specls reads the
+  file again when it changes. Its format is the output of `dnf repoquery` with this query format, written with real
+  tabs, as dnf5 doesn't read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, specls runs that
+  query on the cache of dnf, or else of yum, once, without refreshing it: the packages are then those of the
+  repositories of the system specls runs in, as of the last run of its package manager.
 - `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
   [In containers](#in-containers).
 
@@ -265,9 +275,10 @@ podman is not installed.
 
 At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
 installs rpmlint and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the completion
-of the package names. This takes about a minute. specls answers the editor at once, so the editor doesn't give up, and
-serves the specs once the image is ready. Run in a terminal, the command only builds the image. specls builds the image
-again when `IMAGE` changes, like after a `podman pull`, and then removes the previous one.
+of the package names and `package-not-found`. This takes about a minute. specls answers the editor at once, so the
+editor doesn't give up, and serves the specs once the image is ready. Run in a terminal, the command only builds the
+image. specls builds the image again when `IMAGE` changes, like after a `podman pull`, and then removes the previous
+one.
 
 The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the
 host:
@@ -282,7 +293,7 @@ There are some limits:
 
 - When the repositories of `IMAGE` don't have rpmlint, like those of XCP-ng 8.3, specls runs without linter, unless
   `IMAGE` has it.
-- The completion of the package names uses dnf: with yum or zypper, it has no packages.
+- The packages of the repositories come from dnf or yum: with zypper, there are none.
 - When `IMAGE` doesn't have rpm's manual, `--spec-doc` gives it from the host.
 
 With Helix, in the `languages.toml` of the project, in `.helix`:

@@ -95,12 +95,14 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      directory of its spec: the linter loads it after the
                      rpmlintrc files beside the spec, and the suppressed
                      findings go there
-  --packages FILE    the packages of the repositories, to complete and
-                     describe the dependencies, read again when it changes:
+  --packages FILE    the packages of the repositories, to complete, describe
+                     and check the dependencies, read again when it changes:
                      the output of dnf repoquery --queryformat, of
                      %{name}, %{evr}, %{summary} and %{provides}, the
                      first three each followed by a tab, and the last by
-                     a line end; by default, those of dnf's cache
+                     a line end; by default, those of the cache of dnf or
+                     yum, which specls checks the dependencies with only
+                     in a container
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpm's manual and the
@@ -204,8 +206,12 @@ fn main() -> Result<()> {
     });
     let lint_config = Arc::new(std::mem::take(&mut options.lint));
     let (config, lint_publish) = (lint_config.clone(), publish.clone());
+    let repos = Arc::new(Mutex::new(Repos::new(options.packages.clone())));
+    // The packages of the host may not be those of the distribution of the specs.
+    let dependencies = (options.packages.is_some() || container::inside())
+        .then(|| lint::Dependencies::new(repos.clone()));
     let linter = thread::spawn(move || {
-        lint::lint_loop(receiver, &config, |uri, version, diagnostics| {
+        lint::lint_loop(receiver, &config, dependencies, |uri, version, diagnostics| {
             lint_publish(uri, version, diagnostics)
         })
     });
@@ -227,7 +233,8 @@ fn main() -> Result<()> {
             .sender
             .send(Request::new(id, RegisterCapability::METHOD.into(), params).into())?;
     }
-    let mut server = Server::new(jobs, options, lint_config, diagnostics, workspace, publish)?;
+    let mut server =
+        Server::new(jobs, options, repos, lint_config, diagnostics, workspace, publish)?;
     for message in &connection.receiver {
         match message {
             Message::Request(request) => {
@@ -320,8 +327,9 @@ struct Server {
     /// Loaded on the first lookup of a macro the spec does not define.
     system_macros: Option<SystemMacros>,
     manual: Option<Manual>,
-    /// The packages of the repositories, loaded on the first dependency.
-    repos: Repos,
+    /// The packages of the repositories, loaded on the first dependency,
+    /// shared with the lint thread.
+    repos: Arc<Mutex<Repos>>,
     lint_config: Arc<lint::Config>,
     /// The latest diagnostics of each document, kept by the lint thread.
     diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
@@ -337,6 +345,7 @@ impl Server {
     fn new(
         jobs: mpsc::Sender<Job>,
         options: Options,
+        repos: Arc<Mutex<Repos>>,
         lint_config: Arc<lint::Config>,
         diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
         workspace: Workspace,
@@ -351,7 +360,7 @@ impl Server {
             macro_cache: options.macro_cache,
             system_macros: None,
             manual: Manual::load(options.spec_doc.as_deref()),
-            repos: Repos::new(options.packages),
+            repos,
             lint_config,
             diagnostics,
             explanations: HashMap::new(),
@@ -420,7 +429,7 @@ impl Server {
         {
             // What the repositories have, for a package the workspace does not build.
             if self.package_locations(&name, true, false).is_empty()
-                && let Some(text) = self.repos.available().describe(&name)
+                && let Some(text) = self.repos().available().describe(&name)
             {
                 parts.push(text);
             }
@@ -507,6 +516,11 @@ impl Server {
         };
         let documented = options::documented(self.manual.as_ref(), name);
         Ok(spec.map(|spec| options::parse(&spec, &documented)))
+    }
+
+    /// The packages of the repositories, unless the lint thread panicked with them.
+    fn repos(&self) -> std::sync::MutexGuard<'_, Repos> {
+        self.repos.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn system_macros(&mut self) -> Result<&SystemMacros> {
@@ -662,7 +676,7 @@ impl Server {
                     completion::dependency_typed(s.doc(&p.text_document.uri)?, p.position)
                 {
                     let ours = s.built_names();
-                    let list = completion::packages(range, &typed, &ours, s.repos.available());
+                    let list = completion::packages(range, &typed, &ours, s.repos().available());
                     return Ok(Some(CompletionResponse::List(list)));
                 }
                 // rpm's macros, loaded before borrowing the document.

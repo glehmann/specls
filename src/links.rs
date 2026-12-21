@@ -177,7 +177,11 @@ pub fn expand(text: &str, values: &HashMap<String, String>, depth: usize) -> Opt
 }
 
 pub fn doc_path(doc: &Document) -> Option<PathBuf> {
-    url::Url::parse(doc.uri.as_str()).ok()?.to_file_path().ok()
+    uri_path(&doc.uri)
+}
+
+pub fn uri_path(uri: &Uri) -> Option<PathBuf> {
+    url::Url::parse(uri.as_str()).ok()?.to_file_path().ok()
 }
 
 pub fn doc_dir(doc: &Document) -> Option<PathBuf> {

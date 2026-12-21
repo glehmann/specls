@@ -1,6 +1,7 @@
 //! specls's own checks, on what the linters do not see: the syntax errors,
 //! as the spec is typed, the patch files in the spec's directory, whether
-//! the patches are applied, and the macros nothing defines.
+//! the patches are applied, the macros nothing defines, and the
+//! dependencies no package provides.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -397,6 +398,24 @@ fn checked(doc: &Document, occurrence: &macros::Occurrence) -> bool {
         ancestor = node.parent();
     }
     true
+}
+
+pub const PACKAGE_NOT_FOUND: &str = "package-not-found";
+
+/// The dependencies of `doc` that neither the packages `built` by the
+/// workspace nor those of the repositories, `available`, provide. The names
+/// the repositories don't list, like files, are left alone.
+pub fn missing_packages(
+    doc: &Document,
+    built: &HashSet<String>,
+    available: &crate::repos::Available,
+) -> Vec<Diagnostic> {
+    crate::packages::Packages::of(doc)
+        .required
+        .into_iter()
+        .filter(|(name, _)| !built.contains(name) && available.provides(name) == Some(false))
+        .map(|(name, range)| warning(range, PACKAGE_NOT_FOUND, &name))
+        .collect()
 }
 
 fn warning(range: Range, check: &str, details: &str) -> Diagnostic {

@@ -26,6 +26,12 @@ elif command -v yum >/dev/null; then { ${need:+yum -y install $need} || true; } 
 elif command -v zypper >/dev/null; then { ${need:+zypper -n install $need} || true; } && zypper -n refresh; \
 fi";
 
+/// Whether specls runs in a container, of podman or docker: its macros, its linter and its repositories are
+/// then those of the distribution of the specs.
+pub fn inside() -> bool {
+    ["/run/.containerenv", "/.dockerenv"].iter().any(|p| std::path::Path::new(p).exists())
+}
+
 /// Runs specls in a container of `image`, with `args`, for the editor: the paths of `mounts` and
 /// the current directory, the root of the workspace, are shared at the same path.
 pub fn serve(

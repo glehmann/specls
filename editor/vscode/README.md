@@ -6,8 +6,8 @@ a language server for them:
 - the findings of
   [rpmlint](https://github.com/rpm-software-management/rpmlint) or
   [rpmcrab](https://github.com/plusky/rpmcrab) as you type,
-  with fixes, and specls' own checks, like undefined macros or missing
-  patches;
+  with fixes, and specls' own checks, like undefined macros, missing
+  patches, or, in a container, dependencies no package provides;
 - completion of the tags, macros, architectures, package names of the
   dependencies and options of the parametric macros, like `%autosetup -p1`,
   with their signature as you type;

@@ -1,16 +1,18 @@
 //! Linting with rpmlint, or rpmcrab, on a background thread.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range, Uri};
 use serde::Deserialize;
 
+use crate::conditions::INACTIVE;
 use crate::document::Document;
 
 /// How long the documents must stay unchanged before they are linted.
@@ -115,13 +117,63 @@ pub enum Job {
     Files(Vec<PathBuf>),
 }
 
+/// What checks the dependencies: the packages of the repositories, and those
+/// the specs of the workspace build.
+pub struct Dependencies {
+    repos: Arc<Mutex<crate::repos::Repos>>,
+    /// The specs of the workspace.
+    specs: BTreeSet<PathBuf>,
+    /// The packages each spec on disk builds, as of its modification time.
+    built: HashMap<PathBuf, (Option<SystemTime>, Vec<String>)>,
+}
+
+impl Dependencies {
+    pub fn new(repos: Arc<Mutex<crate::repos::Repos>>) -> Self {
+        Self { repos, specs: BTreeSet::new(), built: HashMap::new() }
+    }
+
+    /// The diagnostics of the dependencies of `doc` no package provides, with
+    /// the specs `open` as they are in the editor.
+    fn check(
+        &mut self,
+        doc: &Document,
+        parser: &mut tree_sitter::Parser,
+        open: &HashMap<String, (Uri, i32, String)>,
+    ) -> Vec<Diagnostic> {
+        let names = |doc: &Document| -> Vec<String> {
+            crate::packages::Packages::of(doc).built.into_iter().map(|(name, _)| name).collect()
+        };
+        let mut built: HashSet<String> = names(doc).into_iter().collect();
+        let mut open_paths = HashSet::new();
+        for (uri, _, text) in open.values() {
+            open_paths.extend(crate::links::uri_path(uri));
+            built
+                .extend(Document::new(parser, uri.clone(), 0, text.clone()).iter().flat_map(names));
+        }
+        for path in self.specs.iter().filter(|p| !open_paths.contains(*p)) {
+            let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            if self.built.get(path).is_none_or(|(at, _)| *at != modified) {
+                let doc = std::fs::read_to_string(path).ok().and_then(|text| {
+                    Document::new(parser, crate::links::file_uri(path)?, 0, text).ok()
+                });
+                self.built.insert(path.clone(), (modified, doc.iter().flat_map(names).collect()));
+            }
+            built.extend(self.built[path].1.iter().cloned());
+        }
+        let Ok(mut repos) = self.repos.lock() else { return Vec::new() };
+        crate::checks::missing_packages(doc, &built, repos.available())
+    }
+}
+
 /// Lint the latest text of each changed document once no change has come in
 /// for [`DEBOUNCE`], and the specs on disk in between, until the job channel
 /// closes, handing each document's diagnostics, and its version, to
-/// `publish`.
+/// `publish`. With `dependencies`, the dependencies no package provides are
+/// reported too.
 pub fn lint_loop(
     jobs: mpsc::Receiver<Job>,
     config: &Config,
+    mut dependencies: Option<Dependencies>,
     publish: impl Fn(Uri, Option<i32>, Vec<Diagnostic>),
 ) {
     // Keyed by the URI's text: `Uri` has interior mutability.
@@ -135,7 +187,11 @@ pub fn lint_loop(
     // The macros rpm defines, for the undefined ones, once asked for.
     let mut rpm_macros: Option<Option<HashMap<String, Option<String>>>> = None;
     // The linter's findings, then specls's own.
-    let mut run = |uri: &Uri, version: Option<i32>, text: &str| {
+    let mut run = |open: &HashMap<String, (Uri, i32, String)>,
+                   dependencies: &mut Option<Dependencies>,
+                   uri: &Uri,
+                   version: Option<i32>,
+                   text: &str| {
         let mut diagnostics = lint(uri, text, config).unwrap_or_else(|e| {
             eprintln!("specls: linting {}: {e:#}", uri.as_str());
             Vec::new()
@@ -146,9 +202,20 @@ pub fn lint_loop(
                 .map_err(|e| eprintln!("specls: reading rpm's macros: {e:#}"))
                 .ok()
         });
-        diagnostics.extend(
-            doc.iter().flat_map(|doc| crate::checks::diagnostics(doc, rpm_macros.as_ref())),
-        );
+        if let Ok(doc) = doc {
+            diagnostics.extend(crate::checks::diagnostics(&doc, rpm_macros.as_ref()));
+            if let Some(dependencies) = dependencies {
+                // The branches the build skips may name the packages of another distribution.
+                let inactive: Vec<Range> = diagnostics
+                    .iter()
+                    .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
+                    .map(|d| d.range)
+                    .collect();
+                diagnostics.extend(dependencies.check(&doc, &mut parser, open).into_iter().filter(
+                    |d| !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end),
+                ));
+            }
+        }
         publish(uri.clone(), version, diagnostics);
     };
     loop {
@@ -157,7 +224,7 @@ pub fn lint_loop(
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => {
                     for (uri, version, text) in pending.drain().filter_map(|key| open.get(&key)) {
-                        run(uri, Some(*version), text);
+                        run(&open, &mut dependencies, uri, Some(*version), text);
                     }
                     continue;
                 }
@@ -170,10 +237,10 @@ pub fn lint_loop(
                     files.pop_front();
                     let Some(uri) = crate::links::file_uri(&path) else { continue };
                     if let Some((uri, version, text)) = open.get(uri.as_str()) {
-                        run(uri, Some(*version), text);
+                        run(&open, &mut dependencies, uri, Some(*version), text);
                     } else {
                         match std::fs::read_to_string(&path) {
-                            Ok(text) => run(&uri, None, &text),
+                            Ok(text) => run(&open, &mut dependencies, &uri, None, &text),
                             // Gone, with its findings.
                             Err(_) => publish(uri, None, Vec::new()),
                         }
@@ -201,6 +268,9 @@ pub fn lint_loop(
                 files.extend(path.filter(|p| !files.contains(p)));
             }
             Job::Files(paths) => {
+                if let Some(dependencies) = &mut dependencies {
+                    dependencies.specs.extend(paths.iter().cloned());
+                }
                 for path in paths {
                     if !files.contains(&path) {
                         files.push_back(path);
@@ -362,6 +432,29 @@ fn diagnostic(finding: Finding, lines: &[&str], source: &str) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependencies_are_found_in_the_workspace_or_the_repositories() {
+        let dir = std::env::temp_dir().join(format!("specls-deps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("packages"), "glibc\t2.41\tlibc\t\n").unwrap();
+        std::fs::write(dir.join("bar.spec"), "Name: bar\nProvides: bar-compat\n").unwrap();
+        let repos = Arc::new(Mutex::new(crate::repos::Repos::new(Some(dir.join("packages")))));
+        let mut dependencies = Dependencies::new(repos);
+        dependencies.specs.insert(dir.join("bar.spec"));
+        let text = "Name: foo\nRequires: glibc, bar-compat, baz, /bin/sh\n%package libs\nSummary: l\nRequires: foo-libs, %{name}-libs\n";
+        let uri = crate::links::file_uri(&dir.join("foo.spec")).unwrap();
+        let mut parser = crate::document::tests::parser();
+        let doc = Document::new(&mut parser, uri.clone(), 1, text.into()).unwrap();
+        let open = HashMap::from([(uri.as_str().to_string(), (uri.clone(), 1, text.to_string()))]);
+        let found: Vec<(u32, String)> = dependencies
+            .check(&doc, &mut parser, &open)
+            .into_iter()
+            .map(|d| (d.range.start.line, d.message))
+            .collect();
+        assert_eq!(found, [(1, "package-not-found baz".to_string())]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn package_rpmlintrc_follows_those_beside_the_spec() {

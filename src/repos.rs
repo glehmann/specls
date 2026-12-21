@@ -1,9 +1,9 @@
-//! The packages of the repositories, to complete the dependencies and to
-//! describe them: those of the file given with `--packages`, or else those
-//! of dnf's cache.
+//! The packages of the repositories, to complete the dependencies, to
+//! describe them and to find those no package provides: those of the file
+//! given with `--packages`, or else those of the cache of dnf or yum.
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
@@ -30,6 +30,8 @@ pub struct Available {
     /// The package names and the provides worth completing, with their
     /// package, and whether they are its name.
     names: BTreeMap<String, (usize, bool)>,
+    /// The other provides that specs require by name, like `pkg-config`.
+    plain: HashSet<String>,
 }
 
 impl Available {
@@ -43,7 +45,8 @@ impl Available {
                     available.add(name, true);
                     available.packages.push(Package {
                         name: name.to_string(),
-                        evr: evr.to_string(),
+                        // yum writes the epoch 0.
+                        evr: evr.strip_prefix("0:").unwrap_or(evr).to_string(),
                         summary: summary.to_string(),
                     });
                     fields.next().unwrap_or("")
@@ -52,6 +55,8 @@ impl Available {
             };
             if let Some(name) = offered(provide) {
                 available.add(name, false);
+            } else if let Some(name) = provide.split(' ').next().filter(|n| plain(n)) {
+                available.plain.insert(name.to_string());
             }
         }
         available
@@ -84,6 +89,16 @@ impl Available {
             .map(|(name, (index, _))| (name.as_str(), &self.packages[*index]))
     }
 
+    /// Whether a package is or provides `name`. `None` when there are no
+    /// packages, or for the names the repositories don't list, like files,
+    /// or that specs don't require by hand, like `libc.so.6()(64bit)`.
+    pub fn provides(&self, name: &str) -> Option<bool> {
+        if self.packages.is_empty() || !plain(name) && offered(name).is_none() {
+            return None;
+        }
+        Some(self.names.contains_key(name) || self.plain.contains(name))
+    }
+
     /// What the package or the provide `name` is, in Markdown.
     pub fn describe(&self, name: &str) -> Option<String> {
         let (index, package) = self.names.get(name)?;
@@ -114,8 +129,14 @@ fn offered(provide: &str) -> Option<&str> {
     (!skipped).then_some(name)
 }
 
+/// Whether `name` is a plain name, like `pkg-config`, rather than a file or
+/// a capability.
+fn plain(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('/') && !name.contains('(')
+}
+
 /// Where the packages come from: the file of `--packages`, read again when
-/// it changes, or else dnf's cache, read once.
+/// it changes, or else the cache of dnf or yum, read once.
 pub struct Repos {
     file: Option<PathBuf>,
     modified: Option<SystemTime>,
@@ -140,29 +161,31 @@ impl Repos {
             Some(file) => std::fs::read_to_string(file)
                 .map(|text| Available::parse(&text))
                 .unwrap_or_default(),
-            None => dnf(),
+            None => cache(),
         })
     }
 }
 
-/// The packages of the repositories in dnf's cache, which is not refreshed:
-/// no network access, nor root.
-fn dnf() -> Available {
-    let output = Command::new("dnf")
-        .args(["repoquery", "--cacheonly", "--available", "--latest-limit=1", "--quiet"])
-        .args(["--queryformat", QUERY_FORMAT])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    match output {
-        Ok(output) if output.status.success() => {
-            Available::parse(&String::from_utf8_lossy(&output.stdout))
-        }
-        _ => {
-            eprintln!("specls: no packages from dnf's cache: run dnf makecache");
-            Available::default()
+/// The packages of the repositories in the cache of dnf, or else of yum, as
+/// in CentOS 7, which is not refreshed: no network access, nor root.
+fn cache() -> Available {
+    let dnf = ["dnf", "repoquery", "--cacheonly", "--available", "--latest-limit=1", "--quiet"];
+    let yum = ["repoquery", "--cache", "--all"];
+    for command in [&dnf[..], &yum[..]] {
+        let output = Command::new(command[0])
+            .args(&command[1..])
+            .args(["--queryformat", QUERY_FORMAT])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+        if let Ok(output) = output
+            && output.status.success()
+        {
+            return Available::parse(&String::from_utf8_lossy(&output.stdout));
         }
     }
+    eprintln!("specls: no packages from the cache of dnf or yum: run dnf makecache");
+    Available::default()
 }
 
 #[cfg(test)]
@@ -231,5 +254,23 @@ pkgconfig\t1:0.29.1-3\tA tool for libraries\t
             "`pkgconfig` 1:0.29.1-3\n\nA tool for libraries"
         );
         assert!(available.describe("libc.so.6()(64bit)").is_none());
+    }
+
+    #[test]
+    fn the_dependencies_are_checked_by_name_and_useful_provides() {
+        let available = Available::parse(PACKAGES);
+        assert_eq!(available.provides("glibc"), Some(true));
+        assert_eq!(available.provides("pkg-config"), Some(true));
+        assert_eq!(available.provides("pkgconfig(glib-2.0)"), Some(true));
+        assert_eq!(available.provides("pkgconfig(gtk4)"), Some(false));
+        assert_eq!(available.provides("glib3-devel"), Some(false));
+        // Files and libraries are not listed.
+        assert_eq!(available.provides("/usr/bin/foo"), None);
+        assert_eq!(available.provides("libfoo.so.1()(64bit)"), None);
+        assert_eq!(Available::default().provides("glibc"), None);
+        assert_eq!(
+            Available::parse("bash\t0:4.2\tsh\t\n").describe("bash").unwrap(),
+            "`bash` 4.2\n\nsh"
+        );
     }
 }
