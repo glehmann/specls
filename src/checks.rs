@@ -1,7 +1,7 @@
 //! specls's own checks, on what the linters do not see: the syntax errors,
 //! as the spec is typed, the patch files in the spec's directory, whether
 //! the patches are applied, the macros nothing defines, those nothing uses,
-//! and the dependencies no package provides.
+//! the dependencies no package provides, and the duplicates.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -17,6 +17,7 @@ use crate::{conditions, links, macros};
 pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<Diagnostic> {
     let mut found = syntax(doc);
     found.extend(patches(doc));
+    found.extend(crate::duplicates::diagnostics(doc, rpm.unwrap_or(&Default::default())));
     if let Some(rpm) = rpm {
         let known = &rpm.macros;
         let undefined = undefined_macros(doc, known);
@@ -483,7 +484,7 @@ pub fn missing_packages(
         .collect()
 }
 
-fn warning(range: Range, check: &str, details: &str) -> Diagnostic {
+pub fn warning(range: Range, check: &str, details: &str) -> Diagnostic {
     Diagnostic {
         range,
         severity: Some(DiagnosticSeverity::WARNING),

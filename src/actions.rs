@@ -1,6 +1,6 @@
 //! Code actions: fix or suppress a finding of the linter, remove the unused
-//! macros, declare the patch files, add a changelog entry, bump the release,
-//! and show the spec as rpm sees it.
+//! macros and the duplicates, declare the patch files, add a changelog entry,
+//! bump the release, and show the spec as rpm sees it.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -29,6 +29,7 @@ pub fn actions(
         .iter()
         .filter_map(|d| fix(doc, d))
         .chain(diagnostics.iter().filter_map(|d| remove_unused(doc, d)))
+        .chain(diagnostics.iter().filter_map(|d| remove_duplicate(doc, d)))
         .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
@@ -114,17 +115,38 @@ fn remove_unused(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> 
     let Some(NumberOrString::String(check)) = &diagnostic.code else { return None };
     let name = diagnostic.message.strip_prefix(crate::checks::UNUSED_MACRO)?.trim();
     let name = name.strip_prefix("%{")?.strip_suffix('}')?;
-    let (first, last) = (diagnostic.range.start.line, diagnostic.range.end.line);
-    let mut words = doc.line(first as usize).split_whitespace();
+    let mut words = doc.line(diagnostic.range.start.line as usize).split_whitespace();
     let keyword = matches!(words.next(), Some("%global" | "%define"));
     let defined = words.next().is_some_and(|w| w == name || w == format!("{name}()"));
     if check != crate::checks::UNUSED_MACRO || !keyword || !defined {
         return None;
     }
+    remove_lines(doc, diagnostic, format!("Remove the unused macro %{name}"))
+}
+
+/// Remove a duplicate dependency or file, when its line holds nothing else.
+fn remove_duplicate(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
+    let Some(NumberOrString::String(check)) = &diagnostic.code else { return None };
+    let line = doc.line(diagnostic.range.start.line as usize);
+    let duplicate = &doc.text[doc.offset(diagnostic.range.start)..doc.offset(diagnostic.range.end)];
+    let alone = match check.as_str() {
+        crate::duplicates::DEPENDENCY => line.split_once(':')?.1.trim() == duplicate,
+        crate::duplicates::FILE => line.trim().trim_matches('"') == duplicate,
+        _ => false,
+    };
+    if !alone || duplicate.is_empty() {
+        return None;
+    }
+    remove_lines(doc, diagnostic, format!("Remove the duplicate {duplicate}"))
+}
+
+/// The quick fix removing the lines of `diagnostic`.
+fn remove_lines(doc: &Document, diagnostic: &Diagnostic, title: String) -> Option<CodeAction> {
+    let (first, last) = (diagnostic.range.start.line, diagnostic.range.end.line);
     let bytes = doc.offset(Position::new(first, 0))..doc.offset(Position::new(last + 1, 0));
     let edit = TextEdit::new(doc.range(bytes), String::new());
     Some(CodeAction {
-        title: format!("Remove the unused macro %{name}"),
+        title,
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diagnostic.clone()]),
         edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), vec![edit])]))),
@@ -462,6 +484,28 @@ mod tests {
             text.replace_range(d.offset(e.range.start)..d.offset(e.range.end), &e.new_text);
         }
         Some(text.lines().nth(line as usize).unwrap().to_string())
+    }
+
+    #[test]
+    fn duplicates_alone_on_their_line_are_removed() {
+        let d =
+            doc("Name: x\nBuildRequires: gcc\nBuildRequires: gcc\nRequires: a, b\nRequires: b\n\
+            %files\n/x/*\n/x/a\n%attr(0755,-,-) /x/b\n");
+        let found = crate::checks::diagnostics(&d, Some(&Default::default()));
+        let edits: Vec<_> = found
+            .iter()
+            .filter_map(|f| remove_duplicate(&d, f))
+            .map(|a| (a.title, a.edit.unwrap().changes.unwrap().remove(&d.uri).unwrap()[0].range))
+            .collect();
+        let lines = |a, b| Range::new(Position::new(a, 0), Position::new(b, 0));
+        assert_eq!(
+            edits,
+            [
+                ("Remove the duplicate gcc".to_string(), lines(2, 3)),
+                ("Remove the duplicate b".to_string(), lines(4, 5)),
+                ("Remove the duplicate /x/a".to_string(), lines(7, 8)),
+            ]
+        );
     }
 
     #[test]

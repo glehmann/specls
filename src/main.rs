@@ -10,6 +10,7 @@ mod completion;
 mod conditions;
 mod container;
 mod document;
+mod duplicates;
 mod expand;
 mod hints;
 mod hover;

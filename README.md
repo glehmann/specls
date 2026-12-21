@@ -25,15 +25,15 @@ editor that speaks LSP, and comes as an extension for VS Code.
 
 - **Lint as you type**: the findings of rpmlint or [rpmcrab](https://github.com/plusky/rpmcrab) appear without saving,
   for the open specs and for all the specs of the workspace.
-- **Checks of its own**: specls reports syntax errors, undefined and unused macros, and patches that are missing, not
-  declared or not applied.
+- **Checks of its own**: specls reports syntax errors, undefined and unused macros, duplicate dependencies and files,
+  and patches that are missing, not declared or not applied.
 - **Completion**: specls completes tags, sections, macros, architectures, and the package names of the dependencies.
 - **Navigation**: go to definition, references and rename work on macros, subpackages and packages, across the specs of
   the workspace.
 - **Hover and inlay hints**: specls shows the values of the macros, what rpm expands them to in a container, rpm's
   manual for the tags and sections, rpmlint's explanations, and the version of the dependencies.
-- **Code actions**: specls fixes findings, suppresses those you accept, removes unused macros, declares patch files,
-  adds changelog entries, and bumps the release.
+- **Code actions**: specls fixes findings, suppresses those you accept, removes unused macros and duplicates, declares
+  patch files, adds changelog entries, and bumps the release.
 - **Inactive code**: specls fades the branches of the `%if` that the build skips, like rust-analyzer does.
 - **Containers**: `--container IMAGE` runs specls in a container of the distribution of your specs, with its macros,
   its linter and its repositories.
@@ -136,6 +136,9 @@ specls adds checks of its own, on what the linters don't see:
 | `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
 | `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
 | `unused-macro` | A `%global` or `%define` that nothing uses. specls fades it, and a code action removes it. |
+| `duplicate-dependency` | A dependency that a tag of the same kind already gives, with the same version, which rpm merges silently. The `BuildRequires` of the subpackages are those of the whole build. |
+| `file-listed-twice` | A file that the same `%files` already lists, by its path, by a directory that holds it, or by a glob, of which rpmbuild warns at the end of the build. |
+| `duplicate-locale` | A locale that a `%lang` repeats, of which rpmbuild warns too. |
 | `package-not-found` | A dependency that neither the specs of the workspace nor the packages of the repositories provide, like a typo in a name, or a package of another distribution. |
 
 The patch checks skip what they can't be sure of, like sources whose macros are not simple.
@@ -153,6 +156,13 @@ The patch checks skip what they can't be sure of, like sources whose macros are 
 `%{forgeurl}` for `%forgemeta`, and those that start with `_`, like `%{_lto_cflags}`. It skips the whole spec when it
 has undefined macros, as their package may read the macros of the spec, and when it defines macros in other files or
 with code. Only rpm reads the macros: a tool that reads the spec itself may still use them.
+
+The duplicates in the branches of a conditional that exclude each other, like `%if` and `%else`, are not duplicates.
+`file-listed-twice` expands the paths with the simple macros of the spec and those of rpm, and skips the paths with
+other macros. It skips `%exclude`, which is meant to repeat a path, and the `%files` sections that hold the header of
+another in a conditional, as their lines may belong to either package. Its paths are those of the system specls runs
+in, like the macros: on Fedora 42 and later, `%{_sbindir}` is `/usr/bin`, so `%{_sbindir}/foo` and `%{_bindir}/foo`
+are the same file there, but not on the distributions before.
 
 The macros are those of the system specls runs in. specls therefore reports as undefined the macros of the packages that
 are not installed, and those given to `rpmbuild` with `--define`. When a package of the repositories defines the macro,
@@ -250,6 +260,7 @@ Other actions:
 - **Declare the patches**: specls adds the patch files that the spec doesn't declare, with the next numbers, after the
   last `Patch` tag. After a `Patch` tag, completion proposes the patch files that the spec doesn't name yet.
 - **Remove an unused macro**: specls removes the lines of a definition that `unused-macro` reports.
+- **Remove a duplicate**: specls removes the line of a duplicate dependency or file, when the line holds nothing else.
 - **Add a changelog entry** at the top of `%changelog`, with today's date and rpm's `%packager`, or else git's user. The
   entry has the spec's `[epoch:]version-release` when its simple macros resolve it. specls adds none with
   `%autochangelog`.
