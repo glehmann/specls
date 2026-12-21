@@ -68,7 +68,8 @@ editor that speaks LSP, and comes as an extension for VS Code.
   sudo zypper install specls
   ```
 
-- **Cargo**: `cargo install specls`.
+- **Cargo**: `cargo install specls`, or `cargo binstall specls`, which downloads the static binary of the release
+  instead of building it.
 - **Static binary**: download it from the [releases](https://github.com/glehmann/specls/releases). It runs in
   containers of any distribution.
 
