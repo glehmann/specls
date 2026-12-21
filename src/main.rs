@@ -211,8 +211,16 @@ fn main() -> Result<()> {
         }
     }
     if let Some(image) = &options.container {
-        let i = argv.iter().position(|a| a == "--container").unwrap_or_default();
-        let args = [&argv[..i], &argv[i + 2..]].concat();
+        // All of them, as an editor may add one to those of the user.
+        let mut args = Vec::new();
+        let mut rest = argv.iter();
+        while let Some(arg) = rest.next() {
+            if arg == "--container" {
+                rest.next();
+            } else {
+                args.push(arg.clone());
+            }
+        }
         let mounts = [&options.spec_doc, &options.packages, &options.lint.rpmlintrc_dir]
             .into_iter()
             .flatten()

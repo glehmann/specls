@@ -1,16 +1,35 @@
 import * as fs from "fs";
 import * as path from "path";
-import { commands, ExtensionContext, window, workspace } from "vscode";
+import { commands, ExtensionContext, window, workspace, WorkspaceConfiguration } from "vscode";
 import { LanguageClient, ServerOptions } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
 
 /** The command running the server: the one of the settings, else the binary of the extension, else specls. */
 function server(context: ExtensionContext): ServerOptions {
-  const config = workspace.getConfiguration("specls.server");
+  const config = workspace.getConfiguration("specls");
   const bundled = context.asAbsolutePath(path.join("server", process.platform === "win32" ? "specls.exe" : "specls"));
-  const command = config.get<string>("path") || (fs.existsSync(bundled) ? bundled : "specls");
-  return { command, args: config.get<string[]>("args", []) };
+  const command = config.get<string>("server.path") || (fs.existsSync(bundled) ? bundled : "specls");
+  return { command, args: [...options(config), ...config.get<string[]>("server.args", [])] };
+}
+
+/** The options of the server that the settings give, before those of specls.server.args, which win. */
+function options(config: WorkspaceConfiguration): string[] {
+  const args = [];
+  if (config.get("linter") === "rpmcrab") {
+    args.push("--linter", "rpmcrab");
+  }
+  if (!config.get("shellcheck", true)) {
+    args.push("--no-shellcheck");
+  }
+  if (!config.get("bumpRelease", true)) {
+    args.push("--no-bump");
+  }
+  const image = config.get<string>("container");
+  if (image) {
+    args.push("--container", image);
+  }
+  return args;
 }
 
 /** Start the server, in a trusted workspace only: its settings give the command, and rpmlint runs its specs' code. */
@@ -47,7 +66,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   context.subscriptions.push(
     commands.registerCommand("specls.restart", () => restart(context)),
     workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("specls.server")) {
+      if (e.affectsConfiguration("specls")) {
         void restart(context);
       }
     }),

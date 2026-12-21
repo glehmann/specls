@@ -95,6 +95,34 @@
           "default": [],
           "markdownDescription": "The arguments of the server command, like `[\"--linter\", \"rpmcrab\"]`."
         },
+        "specls.linter": {
+          "type": "string",
+          "enum": [
+            "rpmlint",
+            "rpmcrab"
+          ],
+          "enumDescriptions": [
+            "rpm parses the specs, which runs their shell and Lua code as they are typed.",
+            "Fast, and safe on any spec: rpm doesn't parse it."
+          ],
+          "default": "rpmlint",
+          "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, or a container."
+        },
+        "specls.shellcheck": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Check the shell scripts of the specs with [shellcheck](https://www.shellcheck.net/), when it is installed."
+        },
+        "specls.container": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The image of the distribution of the specs, like `registry.fedoraproject.org/fedora:45`, to run the server in a container of it, with podman or docker. See [In containers](https://github.com/glehmann/specls#in-containers)."
+        },
+        "specls.bumpRelease": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Offer the actions that bump the release. Turn it off for the tools that bump it their way."
+        },
         "specls.trace.server": {
           "type": "string",
           "enum": [

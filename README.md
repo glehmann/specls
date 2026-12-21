@@ -405,7 +405,7 @@ With VS Code, in the `.vscode/settings.json` of the project:
 
 ```json
 {
-  "specls.server.args": ["--container", "registry.fedoraproject.org/fedora:45"]
+  "specls.container": "registry.fedoraproject.org/fedora:45"
 }
 ```
 

@@ -74,4 +74,13 @@ exports.run = async () => {
   // the server restarted
   await vscode.commands.executeCommand("specls.restart");
   assert.deepStrictEqual((await semanticTokens(uri))[0], [0, 0, 5, "type"]);
+
+  // a setting, turned into an option of the server, which restarts
+  const bumps = async () => {
+    const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, new vscode.Range(2, 0, 2, 0));
+    return (actions ?? []).filter((a) => a.title.startsWith("Bump the release"));
+  };
+  assert.ok((await until(bumps)).length);
+  await vscode.workspace.getConfiguration("specls").update("bumpRelease", false, vscode.ConfigurationTarget.Workspace);
+  await until(async () => (await semanticTokens(uri)) && (await bumps()).length === 0);
 };

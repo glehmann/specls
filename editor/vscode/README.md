@@ -36,8 +36,18 @@ specls needs `rpm` for the macros, and a linter: `rpmlint` by default, or
 - `specls.server.path`: the command running the server, `specls`, or a
   command running it. By default, the binary of the extension, else `specls`
   from the `PATH`.
-- `specls.server.args`: its arguments, like `["--linter", "rpmcrab"]`: see
-  [its options](https://github.com/glehmann/specls#options).
+- `specls.linter`: the linter, `rpmlint` by default, or `rpmcrab`, which is
+  safe on specs that are not trusted.
+- `specls.shellcheck`: check the scripts with shellcheck, when it is
+  installed. On by default.
+- `specls.container`: the image of the distribution of the specs, to run the
+  server in a container of it.
+- `specls.bumpRelease`: offer the actions that bump the release. On by
+  default: turn it off for the tools that bump it their way.
+- `specls.server.args`: the other arguments of the server, like
+  `["--macro-cache", "/var/tmp/specls"]`: see
+  [its options](https://github.com/glehmann/specls#options). They come after
+  those of the settings above, and win over them.
 - `specls.trace.server`: log the messages with the server, in the specls
   output.
 
@@ -46,7 +56,7 @@ it, with podman or docker. In the project's `.vscode/settings.json`:
 
 ```json
 {
-  "specls.server.args": ["--container", "registry.fedoraproject.org/fedora:45"]
+  "specls.container": "registry.fedoraproject.org/fedora:45"
 }
 ```
 
