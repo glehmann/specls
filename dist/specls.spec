@@ -9,6 +9,10 @@ Source0:        %{url}/archive/%{version}/%{name}-%{version}.tar.gz
 # The crates specls builds with, from cargo vendor, attached to each release.
 Source1:        %{url}/releases/download/%{version}/%{name}-%{version}-vendor.tar.xz
 
+# rustc links the C objects of tree-sitter and of the grammar without the
+# LTO plugin of GCC, so they must hold machine code rather than LTO bytecode.
+%global _lto_cflags %{nil}
+
 BuildRequires:  cargo >= 1.85
 BuildRequires:  gcc
 BuildRequires:  rust >= 1.85
