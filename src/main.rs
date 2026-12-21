@@ -42,7 +42,8 @@ use lsp_types::request::{
     CodeActionRequest, Completion, DocumentHighlightRequest, DocumentLinkRequest,
     DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, GotoDefinition, HoverRequest,
     InlayHintRequest, PrepareRenameRequest, References, RegisterCapability, Rename, Request as _,
-    SemanticTokensFullRequest, ShowDocument, SignatureHelpRequest, WorkspaceSymbolRequest,
+    SelectionRangeRequest, SemanticTokensFullRequest, ShowDocument, SignatureHelpRequest,
+    WorkspaceSymbolRequest,
 };
 use lsp_types::{
     CodeActionProviderCapability, CompletionOptions, CompletionResponse, Diagnostic,
@@ -311,6 +312,7 @@ fn capabilities() -> ServerCapabilities {
         workspace_symbol_provider: Some(OneOf::Left(true)),
         inlay_hint_provider: Some(OneOf::Left(true)),
         folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
+        selection_range_provider: Some(lsp_types::SelectionRangeProviderCapability::Simple(true)),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
         execute_command_provider: Some(ExecuteCommandOptions {
@@ -751,6 +753,11 @@ impl Server {
             FoldingRangeRequest::METHOD => self.respond::<FoldingRangeRequest>(request, |s, p| {
                 Ok(Some(outline::folding_ranges(s.doc(&p.text_document.uri)?)))
             }),
+            SelectionRangeRequest::METHOD => {
+                self.respond::<SelectionRangeRequest>(request, |s, p| {
+                    Ok(Some(outline::selection_ranges(s.doc(&p.text_document.uri)?, &p.positions)))
+                })
+            }
             DocumentLinkRequest::METHOD => self.respond::<DocumentLinkRequest>(request, |s, p| {
                 Ok(Some(links::links(s.doc(&p.text_document.uri)?)))
             }),

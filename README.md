@@ -266,6 +266,8 @@ Other actions:
   editors that color with the server, like VS Code. The editor's grammar highlights the shell code of the scriptlets.
 - **Outline** lists the sections, with the macros each defines, including those in conditionals.
 - **Folding** works on the sections, conditionals, changelog entries, multi-line macro definitions and comment blocks.
+- **Selection range** expands the selection along the syntax tree: from a name to its dependency, its tag, its section,
+  and the whole spec, like VS Code's "Expand Selection".
 - **Links** lead from the `Source` and `Patch` tags, and from the entries of `%sourcelist` and `%patchlist`, to the
   local file, beside the spec or in `../SOURCES`, else to their URL. `URL`, `BugURL` and `VCS` link to the web. specls
   substitutes their simple macros, the one-line `%define` and `%global` values, and the tags rpm makes macros of, like

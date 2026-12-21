@@ -1,8 +1,8 @@
-//! Document symbols (the outline) and folding ranges.
+//! Document symbols (the outline), folding ranges and selection ranges.
 
 use lsp_types::{
-    DocumentSymbol, FoldingRange, FoldingRangeKind, Location, Position, Range, SymbolInformation,
-    SymbolKind,
+    DocumentSymbol, FoldingRange, FoldingRangeKind, Location, Position, Range, SelectionRange,
+    SymbolInformation, SymbolKind,
 };
 use tree_sitter::Node;
 
@@ -193,6 +193,29 @@ fn push_comments(ranges: &mut Vec<FoldingRange>, run: Option<(usize, usize)>) {
     }
 }
 
+/// The selection at each position, which expands to the enclosing nodes of
+/// the syntax tree, up to the whole spec.
+pub fn selection_ranges(doc: &Document, positions: &[Position]) -> Vec<SelectionRange> {
+    positions
+        .iter()
+        .filter_map(|&position| {
+            let offset = doc.offset(position);
+            let mut node = doc.tree.root_node().descendant_for_byte_range(offset, offset);
+            let mut ranges: Vec<Range> = Vec::new();
+            while let Some(n) = node {
+                let range = doc.range(n.byte_range());
+                if ranges.last() != Some(&range) {
+                    ranges.push(range);
+                }
+                node = n.parent();
+            }
+            ranges.into_iter().rev().fold(None, |parent, range| {
+                Some(SelectionRange { range, parent: parent.map(Box::new) })
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +320,23 @@ Summary: Devel
         let ranges: Vec<_> =
             folding_ranges(&d).iter().map(|r| (r.start_line, r.end_line)).collect();
         assert_eq!(ranges, [(0, 5), (1, 2), (4, 5)]);
+    }
+
+    #[test]
+    fn selections_expand_to_the_enclosing_nodes() {
+        let d = doc("Name: x\nRequires: foo >= 1.0\n\n%build\nmake\n");
+        let selection = &selection_ranges(&d, &[Position::new(1, 11)])[0];
+        let texts: Vec<&str> = std::iter::successors(Some(selection), |s| s.parent.as_deref())
+            .map(|s| &d.text[d.offset(s.range.start)..d.offset(s.range.end)])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "foo",
+                "foo >= 1.0",
+                "Requires: foo >= 1.0\n",
+                "Name: x\nRequires: foo >= 1.0\n\n%build\nmake\n"
+            ]
+        );
     }
 }
