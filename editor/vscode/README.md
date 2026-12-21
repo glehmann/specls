@@ -54,17 +54,6 @@ how it works.
 The command **specls: Restart the server** starts it again, which a change of
 these settings does too.
 
-In a project of [xcraft](https://github.com/glehmann/xcraft), xcraft runs
-specls in its lint image, with its own code actions. In the project's
-`.vscode/settings.json`:
-
-```json
-{
-  "specls.server.path": "xcraft",
-  "specls.server.args": ["lsp"]
-}
-```
-
 The server starts only once you trust the workspace: rpmlint has rpm parse its
 specs, which runs their shell and Lua code. Until then, the extension only
 highlights the specs.

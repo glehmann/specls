@@ -122,7 +122,7 @@ jobs:
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
 
-      # the binary at the top of the archive, where xcraft extracts it from
+      # the binary at the top of the archive, where the tools installing it extract it from
       - name: Build archive
         shell: bash
         run: |

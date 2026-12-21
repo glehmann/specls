@@ -107,7 +107,7 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      yum, which specls checks the dependencies with only
                      in a container
   --no-bump          offer no action bumping the release, for the tools that
-                     bump it their way, like xcraft
+                     bump it their way
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpmspec, rpm's manual,

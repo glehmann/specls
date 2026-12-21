@@ -205,12 +205,11 @@ fn entry(
     Some(TextEdit::new(Range::new(at, at), text))
 }
 
-/// Bump the release, with a changelog entry, the way xcraft bump does: the
-/// last number of `Release` outside macros, like the 3 of
-/// `%{?xsrel}.3%{?dist}`, increments. When the spec's version is not the one
-/// of its latest changelog entry, `Release` is 1 instead, followed by the
-/// macros it ends with, for the update to that version. There is nothing to
-/// bump with `%autorelease`.
+/// Bump the release, with a changelog entry: the last number of `Release`
+/// outside macros, like the 3 of `%{?xsrel}.3%{?dist}`, increments. When the
+/// spec's version is not the one of its latest changelog entry, `Release` is
+/// 1 instead, followed by the macros it ends with, for the update to that
+/// version. There is nothing to bump with `%autorelease`.
 fn bump_release(doc: &Document, date: &str, packager: &str) -> Option<CodeAction> {
     let (line, text) = (0..doc.line_count())
         .map(|i| (i, doc.line(i)))
@@ -507,7 +506,7 @@ echo a\u{a0}b\u{a0}c
     }
 
     #[test]
-    fn releases_are_bumped_like_xcraft_does() {
+    fn releases_are_bumped() {
         assert_eq!(bumped("1%{?dist}").as_deref(), Some("2%{?dist}"));
         assert_eq!(bumped("%{?xsrel}.3%{?dist}").as_deref(), Some("%{?xsrel}.4%{?dist}"));
         assert_eq!(bumped("6.%{revision}%{?dist}").as_deref(), Some("7.%{revision}%{?dist}"));

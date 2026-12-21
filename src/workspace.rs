@@ -10,8 +10,8 @@ use lsp_types::{FileSystemWatcher, GlobPattern};
 use crate::lint;
 
 /// How deep the specs are looked for under the roots: `<package>/` for
-/// dist-git, `<repository>/<package>/` for xcraft, without walking a whole
-/// home directory.
+/// dist-git, `<repository>/<package>/` for the projects of several
+/// repositories, without walking a whole home directory.
 const DEPTH: usize = 3;
 
 pub struct Workspace {
@@ -128,14 +128,14 @@ mod tests {
     fn specs_are_found_and_linted_again_with_what_they_depend_on() {
         let dir = std::env::temp_dir().join(format!("specls-workspace-{}", std::process::id()));
         let root = dir.join("project");
-        for d in ["base/foo", "base/bar", ".xcraft/build/foo", "lint", "a/b/c/d"] {
+        for d in ["base/foo", "base/bar", ".build/work/foo", "lint", "a/b/c/d"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        for f in ["base/foo/foo.spec", "base/bar/bar.spec", ".xcraft/build/foo/foo.spec"] {
+        for f in ["base/foo/foo.spec", "base/bar/bar.spec", ".build/work/foo/foo.spec"] {
             std::fs::write(root.join(f), "").unwrap();
         }
         std::fs::write(root.join("a/b/c/d/deep.spec"), "").unwrap();
-        // The configuration through a link, as xcraft gives it.
+        // The configuration through a link, as some build tools give it.
         std::fs::write(root.join("lint/rpmlint.toml"), "").unwrap();
         std::fs::create_dir_all(dir.join("config")).unwrap();
         std::os::unix::fs::symlink(root.join("lint/rpmlint.toml"), dir.join("config/rpmlint.toml"))

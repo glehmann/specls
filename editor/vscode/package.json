@@ -85,7 +85,7 @@
         "specls.server.path": {
           "type": "string",
           "default": "",
-          "markdownDescription": "The command running the server: `specls`, or a command running it, like `xcraft`. By default, the binary of the extension, else `specls` from the `PATH`."
+          "markdownDescription": "The command running the server: `specls`, or a command running it. By default, the binary of the extension, else `specls` from the `PATH`."
         },
         "specls.server.args": {
           "type": "array",
@@ -93,7 +93,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "The arguments of the server command, like `[\"--linter\", \"rpmcrab\"]`, or `[\"lsp\"]` for `xcraft`."
+          "markdownDescription": "The arguments of the server command, like `[\"--linter\", \"rpmcrab\"]`."
         },
         "specls.trace.server": {
           "type": "string",

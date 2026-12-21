@@ -228,8 +228,8 @@ Other actions:
 - **Bump the release**, with a changelog entry for the new release. The last number of `Release` outside macros
   increments, like the `3` of `%{?xsrel}.3%{?dist}`. When the `Version` isn't the one of the latest changelog entry,
   the action is **Update to the version** instead: `Release` becomes `1`, followed by the macros it ends with, and the
-  entry says "Update to" the version. specls bumps nothing with `%autorelease`. These are the rules of `xcraft bump`;
-  for the tools that bump the release their way, like xcraft, `--no-bump` hides the action.
+  entry says "Update to" the version. specls bumps nothing with `%autorelease`. For the tools that
+  bump the release their way, `--no-bump` hides the action.
 - **Show the spec as rpm sees it**: specls writes the output of `rpmspec -P`, with the macros expanded and the
   conditionals resolved, to a read-only file in `--macro-cache`, and the editor opens it. This needs a container, like
   the hover of what rpm expands a macro to.
@@ -272,7 +272,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
   tabs, as dnf5 doesn't read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, specls runs that
   query on the cache of dnf, or else of yum, once, without refreshing it: the packages are then those of the
   repositories of the system specls runs in, as of the last run of its package manager.
-- `--no-bump`: offer no action bumping the release, for the tools that bump it their way, like xcraft.
+- `--no-bump`: offer no action bumping the release, for the tools that bump it their way.
 - `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
   [In containers](#in-containers).
 - `--version`: print the version of specls and exit.
