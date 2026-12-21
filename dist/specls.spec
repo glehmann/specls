@@ -1,5 +1,5 @@
 Name:           specls
-Version:        0.5.0
+Version:        0.5.1
 Release:        1%{?dist}
 Summary:        Language server for RPM spec files
 # specls and its grammar are MIT. The crates it builds with add the others.
@@ -57,6 +57,9 @@ cargo test --release --frozen
 %{_bindir}/specls
 
 %changelog
+* Mon Dec 21 2026 Gaëtan Lehmann <gaetan.lehmann@gmail.com> - 0.5.1-1
+- Update to 0.5.1
+
 * Mon Dec 21 2026 Gaëtan Lehmann <gaetan.lehmann@gmail.com> - 0.5.0-1
 - Update to 0.5.0
 
