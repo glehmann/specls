@@ -1,27 +1,31 @@
 //! specls's own checks, on what the linters do not see: the syntax errors,
 //! as the spec is typed, the patch files in the spec's directory, whether
-//! the patches are applied, the macros nothing defines, and the
-//! dependencies no package provides.
+//! the patches are applied, the macros nothing defines, those nothing uses,
+//! and the dependencies no package provides.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Range};
+use lsp_types::{Diagnostic, DiagnosticSeverity, DiagnosticTag, NumberOrString, Range};
 use tree_sitter::Node;
 
 use crate::document::Document;
 use crate::{conditions, links, macros};
 
-/// The diagnostics of specls's checks, the macros used checked against those
-/// rpm defines, `rpm_macros`, when known, which also evaluate the conditions.
-pub fn diagnostics(
-    doc: &Document,
-    rpm_macros: Option<&HashMap<String, Option<String>>>,
-) -> Vec<Diagnostic> {
+/// The diagnostics of specls's checks, the macros checked against those of
+/// `rpm`, when known, which also evaluate the conditions.
+pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<Diagnostic> {
     let mut found = syntax(doc);
     found.extend(patches(doc));
-    if let Some(known) = rpm_macros {
-        found.extend(undefined_macros(doc, known));
+    if let Some(rpm) = rpm {
+        let known = &rpm.macros;
+        let undefined = undefined_macros(doc, known);
+        // A package that is not installed defines the undefined macros, and
+        // its other macros may use those of the spec.
+        if undefined.is_empty() {
+            found.extend(unused_macros(doc, rpm));
+        }
+        found.extend(undefined);
         found.extend(conditions::inactive(doc, known));
     }
     found
@@ -332,6 +336,46 @@ fn undefined_macros(doc: &Document, known: &HashMap<String, Option<String>>) -> 
 }
 
 pub const UNDEFINED_MACRO: &str = "undefined-macro";
+pub const UNUSED_MACRO: &str = "unused-macro";
+
+/// The definitions of the macros that nothing uses: neither the spec, where
+/// the name appears nowhere else, nor `rpm`, whose macros the spec may set,
+/// like `%global debug_package %{nil}`, or which may read them. The names
+/// that start with `_` are rpm's settings, which its code reads too.
+fn unused_macros(doc: &Document, rpm: &crate::sysmacros::Rpm) -> Vec<Diagnostic> {
+    if defines_dynamically(&doc.text) {
+        return Vec::new();
+    }
+    let occurrences = macros::occurrences(doc);
+    let definitions =
+        |name: &str| occurrences.iter().filter(|o| o.definition && o.name == name).count();
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let mentions = |name: &str| {
+        doc.text
+            .match_indices(name)
+            .filter(|&(i, _)| {
+                !word(doc.text[..i].chars().next_back())
+                    && !word(doc.text[i + name.len()..].chars().next())
+            })
+            .count()
+    };
+    let root = doc.tree.root_node();
+    occurrences
+        .iter()
+        .filter(|o| o.definition && !o.name.starts_with('_') && !rpm.words.contains(&o.name))
+        .filter(|o| mentions(&o.name) == definitions(&o.name))
+        .filter_map(|o| {
+            let node = root.descendant_for_byte_range(o.bytes.start, o.bytes.end)?.parent()?;
+            let text = doc.node_text(node).trim_end();
+            let range = doc.range(node.start_byte()..node.start_byte() + text.len());
+            (node.kind() == "macro_definition").then(|| Diagnostic {
+                severity: Some(DiagnosticSeverity::HINT),
+                tags: Some(vec![DiagnosticTag::UNNECESSARY]),
+                ..warning(range, UNUSED_MACRO, &format!("%{{{}}}", o.name))
+            })
+        })
+        .collect()
+}
 
 /// The undefined macros of `diagnostics` that a package of the repositories
 /// defines, which the spec likely gets from a build dependency: hints, rather
@@ -533,6 +577,49 @@ date +%Y%m%d %SOURCE0 %{_bindir} %make_buidl %{with_tests}
         );
         // Nothing when the spec defines macros in ways specls does not follow.
         assert!(found(&format!("{text}%{{lua: rpm.define('epoch 1')}}\n")).is_empty());
+    }
+
+    #[test]
+    fn unused_macros_are_those_nothing_uses() {
+        let text = "\
+%global srcname foo
+%global unused 1
+%define twice 1
+%define twice 2
+%global unused_too() \\
+  echo %1
+%global debug_package %{nil}
+%global forgeurl https://example.com
+%global _lto_cflags %{nil}
+%global in_lua 1
+%global used_by_def 1
+%global def %{used_by_def}
+Name: %{srcname}
+%description
+%{def} %{lua: print(rpm.expand('%in_lua'))} %{unused_toolong}
+";
+        let rpm = crate::sysmacros::Rpm {
+            words: ["debug_package", "forgeurl"].map(String::from).into(),
+            ..Default::default()
+        };
+        let found = |text: &str| -> Vec<(u32, u32, String)> {
+            let d = crate::document::tests::doc(text);
+            unused_macros(&d, &rpm)
+                .into_iter()
+                .map(|d| (d.range.start.line, d.range.end.line, d.message))
+                .collect()
+        };
+        assert_eq!(
+            found(text),
+            [
+                (1, 1, "unused-macro %{unused}".to_string()),
+                (2, 2, "unused-macro %{twice}".to_string()),
+                (3, 3, "unused-macro %{twice}".to_string()),
+                (4, 5, "unused-macro %{unused_too}".to_string()),
+            ]
+        );
+        // Nothing when the spec defines macros in ways specls does not follow.
+        assert!(found(&format!("{text}%include other.inc\n")).is_empty());
     }
 
     #[test]

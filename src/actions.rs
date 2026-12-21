@@ -1,6 +1,6 @@
-//! Code actions: fix or suppress a finding of the linter, declare the patch
-//! files, add a changelog entry, bump the release, and show the spec as rpm
-//! sees it.
+//! Code actions: fix or suppress a finding of the linter, remove the unused
+//! macros, declare the patch files, add a changelog entry, bump the release,
+//! and show the spec as rpm sees it.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -28,6 +28,7 @@ pub fn actions(
     let mut actions: Vec<CodeActionOrCommand> = diagnostics
         .iter()
         .filter_map(|d| fix(doc, d))
+        .chain(diagnostics.iter().filter_map(|d| remove_unused(doc, d)))
         .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
@@ -102,6 +103,31 @@ fn fix(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diagnostic.clone()]),
         edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
+        is_preferred: Some(true),
+        ..Default::default()
+    })
+}
+
+/// Remove the definition of a macro that nothing uses, when its first line
+/// still defines it.
+fn remove_unused(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
+    let Some(NumberOrString::String(check)) = &diagnostic.code else { return None };
+    let name = diagnostic.message.strip_prefix(crate::checks::UNUSED_MACRO)?.trim();
+    let name = name.strip_prefix("%{")?.strip_suffix('}')?;
+    let (first, last) = (diagnostic.range.start.line, diagnostic.range.end.line);
+    let mut words = doc.line(first as usize).split_whitespace();
+    let keyword = matches!(words.next(), Some("%global" | "%define"));
+    let defined = words.next().is_some_and(|w| w == name || w == format!("{name}()"));
+    if check != crate::checks::UNUSED_MACRO || !keyword || !defined {
+        return None;
+    }
+    let bytes = doc.offset(Position::new(first, 0))..doc.offset(Position::new(last + 1, 0));
+    let edit = TextEdit::new(doc.range(bytes), String::new());
+    Some(CodeAction {
+        title: format!("Remove the unused macro %{name}"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), vec![edit])]))),
         is_preferred: Some(true),
         ..Default::default()
     })
@@ -436,6 +462,28 @@ mod tests {
             text.replace_range(d.offset(e.range.start)..d.offset(e.range.end), &e.new_text);
         }
         Some(text.lines().nth(line as usize).unwrap().to_string())
+    }
+
+    #[test]
+    fn unused_macros_are_removed_with_their_lines() {
+        let d = doc("%global a 1\n%define b() \\\n  echo\nName: x\n");
+        let found = crate::checks::diagnostics(&d, Some(&Default::default()));
+        let edits: Vec<_> = found
+            .iter()
+            .filter_map(|f| remove_unused(&d, f))
+            .map(|a| (a.title, a.edit.unwrap().changes.unwrap().remove(&d.uri).unwrap()[0].range))
+            .collect();
+        let lines = |a, b| Range::new(Position::new(a, 0), Position::new(b, 0));
+        assert_eq!(
+            edits,
+            [
+                ("Remove the unused macro %a".to_string(), lines(0, 1)),
+                ("Remove the unused macro %b".to_string(), lines(1, 3)),
+            ]
+        );
+        // Not when the line changed since.
+        let changed = doc("%global c 1\n");
+        assert!(found.iter().all(|f| remove_unused(&changed, f).is_none()));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! cache directory, shared with the host at the same path, the files are
 //! copied there and the locations point at the copies.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -86,11 +86,32 @@ fn macro_files() -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// All the macros rpm defines, from the macro table of `rpm --showrc`: those
-/// of its files, its builtins, like `%{expand:}`, and those it defines when it
-/// starts, like `%{optflags}`. See `showrc_macros` for their values.
-pub fn defined() -> Result<HashMap<String, Option<String>>> {
-    Ok(showrc_macros(&rpm(&["--showrc"])?))
+/// What rpm knows of the macros.
+#[derive(Default)]
+pub struct Rpm {
+    /// All the macros rpm defines, from the macro table of `rpm --showrc`:
+    /// those of its files, its builtins, like `%{expand:}`, and those it
+    /// defines when it starts, like `%{optflags}`. See `showrc_macros` for
+    /// their values.
+    pub macros: HashMap<String, Option<String>>,
+    /// The words of the macro table and of rpm's Lua modules, which hold the
+    /// names of the macros that rpm's macros read, like `%{forgeurl}`.
+    pub words: HashSet<String>,
+}
+
+impl Rpm {
+    pub fn load() -> Result<Self> {
+        let showrc = rpm(&["--showrc"])?;
+        let lua_dir = rpm(&["--eval", "%{_rpmluadir}"])?;
+        let modules = glob::glob(&format!("{}/**/*.lua", lua_dir.trim()))?
+            .filter_map(|path| fs::read_to_string(path.ok()?).ok());
+        let mut words = HashSet::new();
+        for text in modules.chain([showrc.clone()]) {
+            let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            words.extend(text.split(|c| !is_word(c)).filter(|w| !w.is_empty()).map(str::to_string));
+        }
+        Ok(Self { macros: showrc_macros(&showrc), words })
+    }
 }
 
 /// The macros of the macro table of `rpm --showrc`, its lines like

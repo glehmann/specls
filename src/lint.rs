@@ -193,7 +193,7 @@ pub fn lint_loop(
         eprintln!("specls: loading the spec grammar: {e}");
     }
     // The macros rpm defines, for the undefined ones, once asked for.
-    let mut rpm_macros: Option<Option<HashMap<String, Option<String>>>> = None;
+    let mut rpm: Option<Option<crate::sysmacros::Rpm>> = None;
     // The linter's findings, then specls's own.
     let mut run = |open: &HashMap<String, (Uri, i32, String)>,
                    dependencies: &mut Option<Dependencies>,
@@ -205,13 +205,13 @@ pub fn lint_loop(
             Vec::new()
         });
         let doc = Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
-        let rpm_macros = rpm_macros.get_or_insert_with(|| {
-            crate::sysmacros::defined()
+        let rpm = rpm.get_or_insert_with(|| {
+            crate::sysmacros::Rpm::load()
                 .map_err(|e| eprintln!("specls: reading rpm's macros: {e:#}"))
                 .ok()
         });
         if let Ok(doc) = doc {
-            diagnostics.extend(crate::checks::diagnostics(&doc, rpm_macros.as_ref()));
+            diagnostics.extend(crate::checks::diagnostics(&doc, rpm.as_ref()));
             if let Some(dependencies) = dependencies {
                 dependencies.macros_of_packages(&doc, &mut diagnostics);
                 // The branches the build skips may name the packages of another distribution.
