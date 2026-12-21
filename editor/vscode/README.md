@@ -8,8 +8,9 @@ a language server for them:
   [rpmcrab](https://github.com/plusky/rpmcrab) as you type,
   with fixes, and specls' own checks, like undefined macros or missing
   patches;
-- completion of the tags, macros, architectures and package names of the
-  dependencies;
+- completion of the tags, macros, architectures, package names of the
+  dependencies and options of the parametric macros, like `%autosetup -p1`,
+  with their signature as you type;
 - go to definition, references, rename and hover for the macros, tags and
   packages, and go to definition, hover and highlighting in rpm's macro
   files too;

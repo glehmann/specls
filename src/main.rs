@@ -15,6 +15,7 @@ mod hover;
 mod links;
 mod lint;
 mod macros;
+mod options;
 mod outline;
 mod packages;
 mod repos;
@@ -38,7 +39,7 @@ use lsp_types::request::{
     CodeActionRequest, Completion, DocumentHighlightRequest, DocumentLinkRequest,
     DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, GotoDefinition, HoverRequest,
     InlayHintRequest, PrepareRenameRequest, References, RegisterCapability, Rename, Request as _,
-    SemanticTokensFullRequest, WorkspaceSymbolRequest,
+    SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::{
     CodeActionProviderCapability, CompletionOptions, CompletionResponse, Diagnostic,
@@ -46,8 +47,8 @@ use lsp_types::{
     DocumentLinkOptions, DocumentSymbolResponse, ExecuteCommandOptions,
     FoldingRangeProviderCapability, GotoDefinitionResponse, Hover, HoverContents,
     HoverProviderCapability, Location, MarkupContent, MarkupKind, NumberOrString, OneOf, Position,
-    PublishDiagnosticsParams, RenameOptions, ServerCapabilities, TextDocumentSyncCapability,
-    TextDocumentSyncKind, Uri,
+    PublishDiagnosticsParams, RenameOptions, ServerCapabilities, SignatureHelpOptions,
+    TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use tree_sitter::Parser;
 use tree_sitter_language::LanguageFn;
@@ -277,7 +278,11 @@ fn capabilities() -> ServerCapabilities {
             ..Default::default()
         }),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec!["%".into(), "{".into()]),
+            trigger_characters: Some(vec!["%".into(), "{".into(), "-".into()]),
+            ..Default::default()
+        }),
+        signature_help_provider: Some(SignatureHelpOptions {
+            trigger_characters: Some(vec![" ".into(), "-".into()]),
             ..Default::default()
         }),
         document_link_provider: Some(DocumentLinkOptions {
@@ -478,6 +483,28 @@ impl Server {
         locations
     }
 
+    /// The options of the parametric macro `name`: those of its definition in
+    /// the spec `uri`, else of the macros rpm parses itself, like `%setup`,
+    /// else of rpm's definition. `None` for a macro that takes no option.
+    fn macro_options(&mut self, uri: &Uri, name: &str) -> Result<Option<Vec<options::Opt>>> {
+        let local = macros::definition_texts(self.doc(uri)?, name);
+        let spec = if local.is_empty() {
+            match options::builtin_spec(name) {
+                Some(spec) => Some(spec.to_string()),
+                None => {
+                    let system = self.system_macros().map(|m| m.definition_texts(name));
+                    let texts: Vec<String> =
+                        system.unwrap_or_default().into_iter().map(|(_, text)| text).collect();
+                    options::definition_spec(name, &texts)
+                }
+            }
+        } else {
+            options::definition_spec(name, &local)
+        };
+        let documented = options::documented(self.manual.as_ref(), name);
+        Ok(spec.map(|spec| options::parse(&spec, &documented)))
+    }
+
     fn system_macros(&mut self) -> Result<&SystemMacros> {
         if self.system_macros.is_none() {
             self.system_macros = Some(SystemMacros::load(self.macro_cache.clone())?);
@@ -618,6 +645,15 @@ impl Server {
             }
             Completion::METHOD => self.respond::<Completion>(request, |s, p| {
                 let p = p.text_document_position;
+                if let Some(call) = options::call_at(s.doc(&p.text_document.uri)?, p.position)
+                    && let Some(opts) = s.macro_options(&p.text_document.uri, &call.name)?
+                {
+                    let doc = s.doc(&p.text_document.uri)?;
+                    let items = options::completions(doc, p.position, &call, &opts);
+                    if !items.is_empty() {
+                        return Ok(Some(CompletionResponse::Array(items)));
+                    }
+                }
                 if let Some((range, typed)) =
                     completion::dependency_typed(s.doc(&p.text_document.uri)?, p.position)
                 {
@@ -636,6 +672,17 @@ impl Server {
                 });
                 Ok(Some(CompletionResponse::Array(items)))
             }),
+            SignatureHelpRequest::METHOD => {
+                self.respond::<SignatureHelpRequest>(request, |s, p| {
+                    let p = p.text_document_position_params;
+                    let Some(call) = options::call_at(s.doc(&p.text_document.uri)?, p.position)
+                    else {
+                        return Ok(None);
+                    };
+                    let opts = s.macro_options(&p.text_document.uri, &call.name)?;
+                    Ok(opts.filter(|o| !o.is_empty()).map(|opts| options::signature(&call, &opts)))
+                })
+            }
             SemanticTokensFullRequest::METHOD => {
                 self.respond::<SemanticTokensFullRequest>(request, |s, p| {
                     let data = semantic::tokens(s.doc(&p.text_document.uri)?);

@@ -141,7 +141,11 @@ specls completes only what can be written where the cursor is:
 - the architectures after `%ifarch`, `%ifnarch` and `%elifarch`, and in the `BuildArch`, `ExclusiveArch` and
   `ExcludeArch` tags, with rpm's macros that list them, like `%{ix86}`;
 - the package names in the dependency tags but `Provides`. The packages the workspace builds come first, then those of
-  the repositories, with the provides that specs require, like `pkgconfig(glib-2.0)` or `perl(Foo)`.
+  the repositories, with the provides that specs require, like `pkgconfig(glib-2.0)` or `perl(Foo)`;
+- the options of the parametric macros after a `-`, like the `-p` of `%autosetup -p1`, from the macro's definition in
+  the spec or in rpm's macro files. rpm's manual describes those of `%setup`, `%patch` and `%autosetup`.
+
+As you type the arguments of a parametric macro, its signature shows its options, and the one you type.
 
 It completes nothing in the comments and the changelog.
 
