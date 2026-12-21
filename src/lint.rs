@@ -28,6 +28,8 @@ pub struct Config {
     /// the package named after the directory of its spec, loaded after the
     /// rpmlintrc files beside the spec.
     pub rpmlintrc_dir: Option<PathBuf>,
+    /// Whether shellcheck checks the scripts of the specs.
+    pub shellcheck: bool,
 }
 
 impl Config {
@@ -194,6 +196,8 @@ pub fn lint_loop(
     }
     // The macros rpm defines, for the undefined ones, once asked for.
     let mut rpm: Option<Option<crate::sysmacros::Rpm>> = None;
+    // Off once shellcheck fails, not to report it on every change.
+    let mut shellcheck = config.shellcheck;
     // The linter's findings, then specls's own.
     let mut run = |open: &HashMap<String, (Uri, i32, String)>,
                    dependencies: &mut Option<Dependencies>,
@@ -212,14 +216,23 @@ pub fn lint_loop(
         });
         if let Ok(doc) = doc {
             diagnostics.extend(crate::checks::diagnostics(&doc, rpm.as_ref()));
+            let inactive: Vec<Range> = diagnostics
+                .iter()
+                .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
+                .map(|d| d.range)
+                .collect();
+            if shellcheck {
+                match crate::shellcheck::check(&doc, &inactive, rpm.as_ref()) {
+                    Ok(found) => diagnostics.extend(found),
+                    Err(e) => {
+                        eprintln!("specls: {e:#}");
+                        shellcheck = false;
+                    }
+                }
+            }
             if let Some(dependencies) = dependencies {
                 dependencies.macros_of_packages(&doc, &mut diagnostics);
                 // The branches the build skips may name the packages of another distribution.
-                let inactive: Vec<Range> = diagnostics
-                    .iter()
-                    .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
-                    .map(|d| d.range)
-                    .collect();
                 diagnostics.extend(dependencies.check(&doc, &mut parser, open).into_iter().filter(
                     |d| !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end),
                 ));

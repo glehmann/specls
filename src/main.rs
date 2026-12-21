@@ -23,6 +23,7 @@ mod packages;
 mod patches;
 mod repos;
 mod semantic;
+mod shellcheck;
 mod subpackages;
 mod sysmacros;
 mod workspace;
@@ -76,7 +77,7 @@ const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) }
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-              [--container IMAGE] [--version]
+              [--shellcheck] [--container IMAGE] [--version]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -110,6 +111,8 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      in a container
   --no-bump          offer no action bumping the release, for the tools that
                      bump it their way
+  --shellcheck       check the scripts of the specs with shellcheck, which
+                     the container installs with --container
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpmspec, rpm's manual,
@@ -197,6 +200,7 @@ fn main() -> Result<()> {
             }
             "--rpmlint-config" => options.lint.files.push(value()?),
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
+            "--shellcheck" => options.lint.shellcheck = true,
             "--container" => options.container = Some(value()?.to_string_lossy().into_owned()),
             // Passed by some clients for the stdio transport, the only one.
             "--stdio" => {}
@@ -214,7 +218,7 @@ fn main() -> Result<()> {
             .cloned()
             .collect();
         let rpmlint = matches!(options.lint.linter, lint::Linter::Rpmlint);
-        return container::serve(image, args, mounts, rpmlint);
+        return container::serve(image, args, mounts, rpmlint, options.lint.shellcheck);
     }
     let (connection, io_threads) = Connection::stdio();
     let params: lsp_types::InitializeParams =

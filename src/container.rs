@@ -16,14 +16,32 @@ use anyhow::{Context, Result, bail};
 use lsp_server::{Message, Response};
 
 /// Installs what the image lacks, with the package manager it has, and fills its cache. `$need`
-/// lists the packages to install, when the image lacks them: the linter, and rpm-build for
-/// rpmspec. They are installed one by one, for one missing in the repositories, like rpmlint
-/// with XCP-ng 8.3, not to keep the others out: specls then runs without it.
+/// lists the packages to install, when the image lacks them: the linter, ShellCheck with
+/// --shellcheck, and rpm-build for rpmspec. They are installed one by one, for one missing in the
+/// repositories, like rpmlint with XCP-ng 8.3, not to keep the others out: specls then runs
+/// without it.
 ///
 /// The packages of macros, named `*-rpm-macros` or `*-srpm-macros`, define the macros of the
 /// build dependencies, like `%py3_build`. Their own dependencies may be whole toolchains, like
 /// golang or R, so they are downloaded, then installed without them: only their macro files
 /// matter. One that conflicts with the packages installed is left out.
+///
+/// The images whose distribution has no ShellCheck, or one too old for its json1 format, like
+/// XCP-ng 8.3 with 0.3.8 in EPEL 7, get the static binary of a shellcheck release instead. The
+/// archive must match its checksum below, which only x86_64 and aarch64 have.
+const SHELLCHECK: &str = "\
+v=0.12.0; \
+case $(uname -m) in \
+  x86_64) s=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e;; \
+  aarch64) s=67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed;; \
+esac; \
+shellcheck -f json1 -s sh /dev/null >/dev/null 2>&1 || { test -n \"$s\" \
+  && u=https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.$(uname -m).tar.gz \
+  && { curl -sSfL -o /tmp/shellcheck.tar.gz $u || wget -q -O /tmp/shellcheck.tar.gz $u; } \
+  && echo \"$s  /tmp/shellcheck.tar.gz\" | sha256sum -c - \
+  && tar -xzf /tmp/shellcheck.tar.gz -C /usr/local/bin --strip-components=1 shellcheck-v$v/shellcheck; \
+  rm -f /tmp/shellcheck.tar.gz; }";
+
 const SETUP: &str = "\
 m=/var/tmp/specls-macros; \
 macros() { for f in $m/*.rpm $m/*/*/*.rpm; do test -e $f && { rpm -i --nodeps --noscripts $f || true; }; done; \
@@ -57,6 +75,7 @@ pub fn serve(
     mut args: Vec<String>,
     mut mounts: Vec<PathBuf>,
     rpmlint: bool,
+    shellcheck: bool,
 ) -> Result<()> {
     if !cfg!(target_env = "musl") {
         bail!("--container needs a static specls, like the binaries of its releases");
@@ -66,7 +85,7 @@ pub fn serve(
         .find(|e| Command::new(e).arg("--version").output().is_ok_and(|o| o.status.success()))
         .context("--container needs podman or docker")?;
     if std::io::stdin().is_terminal() {
-        eprintln!("specls: {} is ready", derived_image(engine, image, rpmlint)?);
+        eprintln!("specls: {} is ready", derived_image(engine, image, rpmlint, shellcheck)?);
         return Ok(());
     }
     // The specls of the container is this one, with the same capabilities.
@@ -77,7 +96,7 @@ pub fn serve(
     let capabilities = serde_json::json!({ "capabilities": crate::capabilities() });
     Message::Response(Response::new_ok(initialize.id.clone(), capabilities))
         .write(&mut std::io::stdout())?;
-    let tag = derived_image(engine, image, rpmlint)?;
+    let tag = derived_image(engine, image, rpmlint, shellcheck)?;
     // The macro files differ from an image to another, at the same paths, so each image has its
     // own cache.
     if !args.iter().any(|a| a == "--macro-cache") {
@@ -132,7 +151,7 @@ pub fn serve(
 
 /// The image derived from `image`, built when it is not, named after the hash of the identifier
 /// of `image` and of its setup.
-fn derived_image(engine: &str, image: &str, rpmlint: bool) -> Result<String> {
+fn derived_image(engine: &str, image: &str, rpmlint: bool, shellcheck: bool) -> Result<String> {
     let inspect = |image: &str| {
         let output = Command::new(engine)
             .args(["image", "inspect", "--format", "{{.Id}}", image])
@@ -149,11 +168,21 @@ fn derived_image(engine: &str, image: &str, rpmlint: bool) -> Result<String> {
         }
     };
     let linter = if rpmlint { "$(command -v rpmlint >/dev/null || echo rpmlint) " } else { "" };
-    let need = format!("\"{linter}$(command -v rpmspec >/dev/null || echo rpm-build)\"");
-    let labels = [format!("label=specls.base={image}"), format!("label=specls.rpmlint={rpmlint}")];
-    let containerfile = format!(
-        "FROM {image}\nLABEL specls.base=\"{image}\" specls.rpmlint={rpmlint}\nRUN need={need}; {SETUP}\n"
-    );
+    let checker =
+        if shellcheck { "$(command -v shellcheck >/dev/null || echo ShellCheck) " } else { "" };
+    let need = format!("\"{linter}{checker}$(command -v rpmspec >/dev/null || echo rpm-build)\"");
+    let mut labels =
+        vec![format!("label=specls.base={image}"), format!("label=specls.rpmlint={rpmlint}")];
+    // Not on the images without shellcheck, which keep their name.
+    let mut label = format!("specls.base=\"{image}\" specls.rpmlint={rpmlint}");
+    if shellcheck {
+        labels.push("label=specls.shellcheck=true".into());
+        label.push_str(" specls.shellcheck=true");
+    }
+    let mut containerfile = format!("FROM {image}\nLABEL {label}\nRUN need={need}; {SETUP}\n");
+    if shellcheck {
+        containerfile.push_str(&format!("RUN {SHELLCHECK}\n"));
+    }
     let mut hasher = DefaultHasher::new();
     (&id, &containerfile).hash(&mut hasher);
     let tag = format!("specls-{:016x}", hasher.finish());
