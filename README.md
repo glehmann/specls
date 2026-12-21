@@ -50,11 +50,28 @@ editor that speaks LSP, and comes as an extension for VS Code.
 
 - **VS Code**: install the specls extension from the Marketplace or Open VSX. It includes the specls binary for Linux,
   on x86_64 and arm64. See [its README](editor/vscode/README.md) for its settings.
+- **Fedora** 43, 44, 45 and rawhide, from [COPR](https://copr.fedorainfracloud.org/coprs/glehmann/specls/):
+
+  ```sh
+  sudo dnf copr enable glehmann/specls
+  sudo dnf install specls
+  ```
+
+- **openSUSE** Tumbleweed and Leap 16.1, from [OBS](https://build.opensuse.org/package/show/home:glehmann/specls).
+  For Leap, replace `openSUSE_Tumbleweed` with `16.1`:
+
+  ```sh
+  sudo zypper addrepo https://download.opensuse.org/repositories/home:/glehmann/openSUSE_Tumbleweed/home:glehmann.repo
+  sudo zypper install specls
+  ```
+
 - **Cargo**: `cargo install specls`.
 - **Static binary**: download it from the [releases](https://github.com/glehmann/specls/releases). It runs in
   containers of any distribution.
 
 At run time, specls needs `rpm`, for the macro files, and the linter: `rpmlint`, or `rpmcrab` with `--linter rpmcrab`.
+The packages of Fedora and openSUSE recommend `rpmlint`. On Tumbleweed, rpmcrab provides it, in its rpmlint
+compatibility mode.
 
 ### Configure your editor
 
@@ -351,7 +368,8 @@ CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unkn
 `dist/specls.spec` builds the RPM package of Fedora and openSUSE, without network. It takes the sources of a release
 and the crates of `specls-VERSION-vendor.tar.xz`, which the release workflow attaches to each release. Its `Version`
 must be the version of the release, like those of `Cargo.toml` and of the VS Code extension. COPR builds it with
-`.copr/Makefile`, which the release workflow triggers through the webhook of the `COPR_WEBHOOK` secret.
+`.copr/Makefile`, which the release workflow triggers through the webhook of the `COPR_WEBHOOK` secret. OBS builds it
+with a source service, which takes the spec from `main` and downloads the sources of the release.
 
 `cargo xtask release VERSION` makes a release: it sets the version of the crate, of the VS Code extension and of the
 spec, with a changelog entry of git's user, runs the tests, then commits, tags and pushes to `main`.
