@@ -49,8 +49,10 @@ editor that speaks LSP, and comes as an extension for VS Code.
 
 ### Install
 
-- **VS Code**: install the specls extension from the Marketplace or Open VSX. It includes the specls binary for Linux,
-  on x86_64 and arm64. See [its README](editor/vscode/README.md) for its settings.
+- **VS Code**: install the specls extension from the
+  [Marketplace](https://marketplace.visualstudio.com/items?itemName=specls.specls) or
+  [Open VSX](https://open-vsx.org/extension/specls/specls). It includes the specls binary for Linux, on x86_64 and
+  arm64. See [its README](editor/vscode/README.md) for its settings.
 - **Fedora** 43, 44, 45 and rawhide, from [COPR](https://copr.fedorainfracloud.org/coprs/glehmann/specls/):
 
   ```sh
