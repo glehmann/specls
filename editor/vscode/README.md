@@ -9,7 +9,7 @@ a language server for them:
   with fixes, and specls' own checks, like undefined macros, missing
   patches, or, in a container, dependencies no package provides;
 - the findings of [shellcheck](https://www.shellcheck.net/) on the scripts,
-  with `--shellcheck` in `specls.server.args`;
+  when it is installed;
 - completion of the tags, macros, architectures, package names of the
   dependencies and options of the parametric macros, like `%autosetup -p1`,
   with their signature as you type;

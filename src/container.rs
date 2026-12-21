@@ -16,8 +16,8 @@ use anyhow::{Context, Result, bail};
 use lsp_server::{Message, Response};
 
 /// Installs what the image lacks, with the package manager it has, and fills its cache. `$need`
-/// lists the packages to install, when the image lacks them: the linter, ShellCheck with
-/// --shellcheck, and rpm-build for rpmspec. They are installed one by one, for one missing in the
+/// lists the packages to install, when the image lacks them: the linter, ShellCheck but with
+/// --no-shellcheck, and rpm-build for rpmspec. They are installed one by one, for one missing in the
 /// repositories, like rpmlint with XCP-ng 8.3, not to keep the others out: specls then runs
 /// without it.
 ///

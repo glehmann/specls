@@ -78,7 +78,7 @@ const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) }
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-              [--shellcheck] [--container IMAGE] [--version]
+              [--no-shellcheck] [--container IMAGE] [--version]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -112,8 +112,9 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      in a container
   --no-bump          offer no action bumping the release, for the tools that
                      bump it their way
-  --shellcheck       check the scripts of the specs with shellcheck, which
-                     the container installs with --container
+  --no-shellcheck    don't check the scripts of the specs with shellcheck,
+                     which they are by default, and which the container
+                     installs with --container
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpmspec, rpm's manual,
@@ -179,6 +180,7 @@ struct Options {
 
 fn main() -> Result<()> {
     let mut options = Options::default();
+    options.lint.shellcheck = true;
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut args = argv.iter();
     while let Some(arg) = args.next() {
@@ -201,7 +203,7 @@ fn main() -> Result<()> {
             }
             "--rpmlint-config" => options.lint.files.push(value()?),
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
-            "--shellcheck" => options.lint.shellcheck = true,
+            "--no-shellcheck" => options.lint.shellcheck = false,
             "--container" => options.container = Some(value()?.to_string_lossy().into_owned()),
             // Passed by some clients for the stdio transport, the only one.
             "--stdio" => {}

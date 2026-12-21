@@ -24,7 +24,7 @@ editor that speaks LSP, and comes as an extension for VS Code.
 ## Highlights
 
 - **Lint as you type**: the findings of rpmlint or [rpmcrab](https://github.com/plusky/rpmcrab) appear without saving,
-  for the open specs and for all the specs of the workspace. With `--shellcheck`, shellcheck checks their scripts.
+  for the open specs and for all the specs of the workspace. shellcheck checks their scripts.
 - **Checks of its own**: specls reports syntax errors, undefined and unused macros, duplicate dependencies and files,
   and patches that are missing, not declared or not applied.
 - **Completion**: specls completes tags, sections, macros, architectures, and the package names of the dependencies.
@@ -126,9 +126,9 @@ The two linters work differently:
 | rpmlint, the default | specls copies the buffer in a directory that links to the other files of the spec's directory, for `%include %{SOURCE1}`. rpm parses the spec. | about 0.2 s |
 | rpmcrab (`--linter rpmcrab`) | rpmcrab reads the buffer on its standard input, and rpm doesn't parse it (`--no-spec-parse`). | about 0.06 s |
 
-With `--shellcheck`, [shellcheck](https://www.shellcheck.net/) checks the shell scripts of the spec: its build sections,
-like `%build`, and its scriptlets, but not those whose `-p` names another interpreter, like `-p <lua>`. shellcheck
-doesn't know rpm's syntax, so specls changes the scripts first:
+[shellcheck](https://www.shellcheck.net/) checks the shell scripts of the spec: its build sections, like `%build`, and
+its scriptlets, but not those whose `-p` names another interpreter, like `-p <lua>`. shellcheck doesn't know rpm's
+syntax, so specls changes the scripts first:
 
 - the macros, and the variables that rpm sets, like `$RPM_BUILD_ROOT`, become words of their length. Like rpm, specls
   leaves alone the macros that nothing defines, like the `%s` of `printf '%s'`;
@@ -136,10 +136,11 @@ doesn't know rpm's syntax, so specls changes the scripts first:
 
 The findings are therefore on the lines of the spec. specls turns off those that the replaced macros make up, like the
 comparisons of constants, and, in the build sections, SC2164, the `cd` without `|| exit`: rpm runs them with `sh -e`.
-shellcheck reads the configuration of the user, like `~/.shellcheckrc`, but not the one of the project, as it checks
-copies of the scripts. In a container, specls installs the ShellCheck of the distribution in the image. When the
-distribution has none, or one too old, like XCP-ng 8.3, specls downloads the static binary of a shellcheck release
-instead, on x86_64 and aarch64.
+shellcheck reads the configuration of the user, like `~/.shellcheckrc` or `SHELLCHECK_OPTS="-e SC2086"`, but not the
+one of the project, as it checks copies of the scripts. When shellcheck is not installed, specls says so once in its log,
+and checks no scripts. `--no-shellcheck` turns the check off. In a container, specls installs the ShellCheck of the
+distribution in the image. When the distribution has none, or one too old, like XCP-ng 8.3, specls downloads the static
+binary of a shellcheck release from GitHub instead, on x86_64 and aarch64.
 
 specls adds checks of its own, on what the linters don't see:
 
@@ -328,7 +329,7 @@ Other actions:
 ```
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
        [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-       [--shellcheck] [--container IMAGE] [--version]
+       [--no-shellcheck] [--container IMAGE] [--version]
 ```
 
 - `--macro-cache DIR`: copy the macro files that go to definition points at to `DIR`, at their full path. When specls
@@ -346,7 +347,8 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
   query on the cache of dnf, or else of yum, once, without refreshing it: the packages are then those of the
   repositories of the system specls runs in, as of the last run of its package manager.
 - `--no-bump`: offer no action bumping the release, for the tools that bump it their way.
-- `--shellcheck`: check the shell scripts of the specs with shellcheck. See [Diagnostics](#diagnostics).
+- `--no-shellcheck`: don't check the shell scripts of the specs with shellcheck. specls checks them by default, when
+  shellcheck is installed. See [Diagnostics](#diagnostics).
 - `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
   [In containers](#in-containers).
 - `--version`: print the version of specls and exit.
