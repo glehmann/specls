@@ -163,6 +163,14 @@ impl Dependencies {
         let Ok(mut repos) = self.repos.lock() else { return Vec::new() };
         crate::checks::missing_packages(doc, &built, repos.available())
     }
+
+    /// Turn the undefined macros of `diagnostics` that a package of the
+    /// repositories defines into hints naming it.
+    fn macros_of_packages(&self, doc: &Document, diagnostics: &mut [Diagnostic]) {
+        if let Ok(mut repos) = self.repos.lock() {
+            crate::checks::macros_of_packages(doc, diagnostics, repos.available());
+        }
+    }
 }
 
 /// Lint the latest text of each changed document once no change has come in
@@ -205,6 +213,7 @@ pub fn lint_loop(
         if let Ok(doc) = doc {
             diagnostics.extend(crate::checks::diagnostics(&doc, rpm_macros.as_ref()));
             if let Some(dependencies) = dependencies {
+                dependencies.macros_of_packages(&doc, &mut diagnostics);
                 // The branches the build skips may name the packages of another distribution.
                 let inactive: Vec<Range> = diagnostics
                     .iter()

@@ -333,6 +333,27 @@ fn undefined_macros(doc: &Document, known: &HashMap<String, Option<String>>) -> 
 
 pub const UNDEFINED_MACRO: &str = "undefined-macro";
 
+/// The undefined macros of `diagnostics` that a package of the repositories
+/// defines, which the spec likely gets from a build dependency: hints, rather
+/// than warnings, that name the package.
+pub fn macros_of_packages(
+    doc: &Document,
+    diagnostics: &mut [Diagnostic],
+    available: &crate::repos::Available,
+) {
+    let code = Some(NumberOrString::String(UNDEFINED_MACRO.into()));
+    for diagnostic in diagnostics.iter_mut().filter(|d| d.code == code) {
+        let name = &doc.text[doc.offset(diagnostic.range.start)..doc.offset(diagnostic.range.end)];
+        if let Some(package) = available.defining(name) {
+            diagnostic.severity = Some(DiagnosticSeverity::HINT);
+            diagnostic.message = format!(
+                "{UNDEFINED_MACRO} %{{{name}}}: defined by {}, which is not installed",
+                package.name
+            );
+        }
+    }
+}
+
 /// The tags of the spec, in lowercase, like `version`: from its lines, like
 /// rpm, rather than from its syntax tree, where an error may hide them.
 fn tag_names(doc: &Document) -> Vec<String> {
@@ -446,6 +467,28 @@ mod tests {
         );
         assert_eq!(found("Name: x\nVersion: %{x\n%description\nd\n")[0].0, 1);
         assert!(found("Name: x\n%if 1\nRequires: y\n%endif\n").is_empty());
+    }
+
+    #[test]
+    fn the_macros_of_packages_are_hints() {
+        let d = crate::document::tests::doc("Name: foo\n%build\n%{py3_build} %{py3_typo}\n");
+        let mut found = undefined_macros(&d, &HashMap::new());
+        let available = crate::repos::Available::parse(
+            "python3-rpm-macros\t3.13\tmacros\trpm_macro(py3_build)\n",
+        );
+        macros_of_packages(&d, &mut found, &available);
+        let found: Vec<_> =
+            found.iter().map(|d| (d.severity.unwrap(), d.message.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    DiagnosticSeverity::HINT,
+                    "undefined-macro %{py3_build}: defined by python3-rpm-macros, which is not installed"
+                ),
+                (DiagnosticSeverity::WARNING, "undefined-macro %{py3_typo}"),
+            ]
+        );
     }
 
     #[test]

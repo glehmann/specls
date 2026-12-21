@@ -1,9 +1,10 @@
 //! The packages of the repositories, to complete the dependencies, to
-//! describe them and to find those no package provides: those of the file
-//! given with `--packages`, or else those of the cache of dnf or yum.
+//! describe them, to find those no package provides, and the macros they
+//! define: those of the file given with `--packages`, or else those of the
+//! cache of dnf or yum.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
@@ -15,8 +16,17 @@ use std::time::SystemTime;
 const QUERY_FORMAT: &str = "%{name}\t%{evr}\t%{summary}\t%{provides}\n";
 
 /// The namespaces of the provides no spec requires by hand.
-const UNOFFERED: &[&str] =
-    &["application", "bundled", "config", "debuginfo", "kernel", "metainfo", "mimehandler", "rtld"];
+const UNOFFERED: &[&str] = &[
+    "application",
+    "bundled",
+    "config",
+    "debuginfo",
+    "kernel",
+    "metainfo",
+    "mimehandler",
+    "rpm_macro",
+    "rtld",
+];
 
 pub struct Package {
     pub name: String,
@@ -32,6 +42,9 @@ pub struct Available {
     names: BTreeMap<String, (usize, bool)>,
     /// The other provides that specs require by name, like `pkg-config`.
     plain: HashSet<String>,
+    /// The macros the packages define, with the first package defining them,
+    /// from their `rpm_macro(NAME)` provides, as with Fedora and openSUSE.
+    macros: HashMap<String, usize>,
 }
 
 impl Available {
@@ -53,7 +66,11 @@ impl Available {
                 }
                 None => line,
             };
-            if let Some(name) = offered(provide) {
+            let defined = provide.strip_prefix("rpm_macro(").and_then(|m| m.strip_suffix(')'));
+            if let Some(name) = defined.filter(|_| !available.packages.is_empty()) {
+                let index = available.packages.len() - 1;
+                available.macros.entry(name.to_string()).or_insert(index);
+            } else if let Some(name) = offered(provide) {
                 available.add(name, false);
             } else if let Some(name) = provide.split(' ').next().filter(|n| plain(n)) {
                 available.plain.insert(name.to_string());
@@ -97,6 +114,11 @@ impl Available {
             return None;
         }
         Some(self.names.contains_key(name) || self.plain.contains(name))
+    }
+
+    /// The package that defines the macro `name`, if any.
+    pub fn defining(&self, name: &str) -> Option<&Package> {
+        self.macros.get(name).map(|index| &self.packages[*index])
     }
 
     /// What the package or the provide `name` is, in Markdown.
@@ -206,6 +228,8 @@ rtld(GNU_HASH)
 pkgconf-pkg-config\t2.3.0-2.fc42\tpkgconf shim\tpkg-config = 0.29.1-3
 pkgconfig = 1:0.29.1-3
 pkgconfig\t1:0.29.1-3\tA tool for libraries\t
+python3-rpm-macros\t3.13-5.fc42\tRPM macros for Python 3\trpm_macro(py3_build)
+rpm_macro(python3_sitelib)
 ";
 
     #[test]
@@ -268,6 +292,11 @@ pkgconfig\t1:0.29.1-3\tA tool for libraries\t
         assert_eq!(available.provides("/usr/bin/foo"), None);
         assert_eq!(available.provides("libfoo.so.1()(64bit)"), None);
         assert_eq!(Available::default().provides("glibc"), None);
+        assert_eq!(available.defining("py3_build").unwrap().name, "python3-rpm-macros");
+        assert_eq!(available.defining("python3_sitelib").unwrap().name, "python3-rpm-macros");
+        assert!(available.defining("py3_typo").is_none());
+        // The macros are not dependencies to complete.
+        assert_eq!(available.provides("rpm_macro(py3_build)"), None);
         assert_eq!(
             Available::parse("bash\t0:4.2\tsh\t\n").describe("bash").unwrap(),
             "`bash` 4.2\n\nsh"

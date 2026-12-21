@@ -110,9 +110,10 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      bump it their way, like xcraft
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
-                     image from it, with the linter, rpm's manual and the
-                     cache of its repositories, at the first run, which a
-                     run in a terminal does alone";
+                     image from it, with the linter, rpmspec, rpm's manual,
+                     the packages of macros and the cache of its
+                     repositories, at the first run, which a run in a
+                     terminal does alone";
 
 /// What a spec holds, for the requests on the whole workspace.
 #[derive(Clone)]

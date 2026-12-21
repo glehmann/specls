@@ -128,7 +128,11 @@ The patch checks skip what they can't be sure of, like sources whose macros are 
 - the whole spec when it defines macros in other files or with code, like with `%include` or `rpm.define()`.
 
 The macros are those of the system specls runs in. specls therefore reports as undefined the macros of the packages that
-are not installed, and those given to `rpmbuild` with `--define`.
+are not installed, and those given to `rpmbuild` with `--define`. When a package of the repositories defines the macro,
+like `python3-rpm-macros` defines `%py3_build`, the warning becomes a hint that names the package. specls knows these
+packages from their `rpm_macro()` provides, which the packages of Fedora, EL10 and openSUSE declare, but not those of
+EL9 or older. Like `package-not-found`, this needs a container or `--packages`, and with openSUSE, only `--packages` gives
+the packages.
 
 `package-not-found` runs only when the packages are those of the distribution of the specs: in a container, or with
 `--packages`. The repositories of the host may be those of another distribution. The check skips:
@@ -288,11 +292,13 @@ A container also keeps the code of the specs that rpm runs away from your system
 podman is not installed.
 
 At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
-installs rpmlint, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the completion
-of the package names and `package-not-found`. This takes about a minute. specls answers the editor at once, so the
-editor doesn't give up, and serves the specs once the image is ready. Run in a terminal, the command only builds the
-image. specls builds the image again when `IMAGE` changes, like after a `podman pull`, and then removes the previous
-one.
+installs rpmlint, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the
+completion of the package names and `package-not-found`. It also installs the packages named `*-rpm-macros` or
+`*-srpm-macros`, like `python3-rpm-macros`, for the macros of the build dependencies, like `%py3_build`. specls installs
+them without their dependencies, which may be whole toolchains, like golang or R: only their macro files matter. This
+takes about a minute. specls answers the editor at once, so the editor doesn't give up, and serves the specs once the
+image is ready. Run in a terminal, the command only builds the image. specls builds the image again when `IMAGE`
+changes, like after a `podman pull`, and then removes the previous one.
 
 The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the
 host:

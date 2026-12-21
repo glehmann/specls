@@ -19,14 +19,29 @@ use lsp_server::{Message, Response};
 /// lists the packages to install, when the image lacks them: the linter, and rpm-build for
 /// rpmspec. They are installed one by one, for one missing in the repositories, like rpmlint
 /// with XCP-ng 8.3, not to keep the others out: specls then runs without it.
+///
+/// The packages of macros, named `*-rpm-macros` or `*-srpm-macros`, define the macros of the
+/// build dependencies, like `%py3_build`. Their own dependencies may be whole toolchains, like
+/// golang or R, so they are downloaded, then installed without them: only their macro files
+/// matter. One that conflicts with the packages installed is left out.
 const SETUP: &str = "\
+m=/var/tmp/specls-macros; \
+macros() { for f in $m/*.rpm $m/*/*/*.rpm; do test -e $f && { rpm -i --nodeps --noscripts $f || true; }; done; \
+  rm -rf $m; }; \
 if command -v dnf >/dev/null; then for p in $need; do dnf -y install $p || true; done \
   && { test -e /usr/share/doc/rpm/spec.md || dnf -y --setopt=tsflags= reinstall rpm || true; } \
-  && dnf makecache; \
+  && { dnf download --help >/dev/null 2>&1 || dnf -y install 'dnf-command(download)' || true; } \
+  && { dnf download --destdir $m \
+    $(dnf repoquery -q --latest-limit=1 --qf '%{name} ' '*-rpm-macros' '*-srpm-macros') || true; } \
+  && macros && dnf makecache; \
 elif command -v yum >/dev/null; then for p in $need; do yum -y install $p || true; done \
-  && yum makecache; \
+  && { yumdownloader --destdir $m $(repoquery -qa --qf '%{name}' '*-rpm-macros' '*-srpm-macros') \
+    || true; } \
+  && macros && yum makecache; \
 elif command -v zypper >/dev/null; then for p in $need; do zypper -n install $p || true; done \
-  && zypper -n refresh; \
+  && { zypper -n --pkg-cache-dir $m download $(zypper -q -n search -t package '*-rpm-macros' \
+    | cut -d '|' -f 2 | grep -- '-macros *$') || true; } \
+  && macros && zypper -n refresh; \
 fi";
 
 /// Whether specls runs in a container, of podman or docker: its macros, its linter and its repositories are
