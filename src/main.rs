@@ -18,6 +18,7 @@ mod macros;
 mod options;
 mod outline;
 mod packages;
+mod patches;
 mod repos;
 mod semantic;
 mod subpackages;
@@ -360,9 +361,9 @@ impl Server {
         })
     }
 
-    /// Hover: the explanation of the diagnostics on the line, then the manual
-    /// for the keyword, the definition of the macro, or the package of the
-    /// dependency, under the cursor.
+    /// Hover: the explanation of the diagnostics on the line, the patches the
+    /// line names, then the manual for the keyword, the definition of the
+    /// macro, or the package of the dependency, under the cursor.
     fn hover(&mut self, uri: &Uri, position: Position) -> Result<Option<Hover>> {
         let mut codes: Vec<String> = self
             .diagnostics
@@ -390,6 +391,9 @@ impl Server {
         }
 
         let doc = self.doc(uri)?;
+        parts.extend(
+            patches::at(doc, position).iter().filter_map(|(n, p)| patches::describe(*n, p)),
+        );
         let mut range = None;
         if let Some((key, keyword)) = hover::keyword_at(doc, doc.offset(position)) {
             if let Some(text) = self.manual.as_ref().and_then(|m| m.get(&key)) {

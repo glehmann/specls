@@ -14,6 +14,7 @@ a language server for them:
 - go to definition, references, rename and hover for the macros, tags and
   packages, and go to definition, hover and highlighting in rpm's macro
   files too;
+- the subject, author and changed files of the patches on hover;
 - highlighting from the tree-sitter grammar of the specs, with the shell
   code of the scriptlets highlighted as shell;
 - the branches of the `%if` that the build skips, faded.

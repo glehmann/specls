@@ -154,6 +154,8 @@ It completes nothing in the comments and the changelog.
 Hover shows:
 
 - the linter's explanation of the findings on the line (`--explain`);
+- the patches that a `Patch` tag, a `%patch` line or `%{PATCHn}` names: their subject, author and date, and the lines
+  they change in each file, like git's diffstat;
 - rpm's manual (`spec.md`) for the tags, sections, scriptlets, conditionals and `%files` directives;
 - the value of a macro, when the spec's simple macros resolve it, then its definition. The definition comes from the
   spec, its tag, or rpm's macro files, with the file it is in;

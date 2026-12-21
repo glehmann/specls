@@ -80,7 +80,7 @@ fn has_error_inside(node: Node) -> bool {
 pub struct Tag {
     pub patch: bool,
     pub number: Option<u32>,
-    value: Option<String>,
+    pub value: Option<String>,
     pub range: Range,
 }
 
