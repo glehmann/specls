@@ -1,6 +1,6 @@
 [package]
 name = "specls"
-version = "0.4.1"
+version.workspace = true
 edition = "2024"
 description = "A language server for RPM spec files"
 license = "MIT"
@@ -9,6 +9,12 @@ readme = "README.md"
 keywords = ["rpm", "spec", "lsp", "language-server", "rpmlint"]
 categories = ["development-tools", "text-editors"]
 include = ["/src", "/grammar", "/build.rs", "/README.md", "/LICENSE"]
+
+[workspace]
+members = ["xtask"]
+
+[workspace.package]
+version = "0.4.1"
 
 [dependencies]
 anyhow = "1.0.105"

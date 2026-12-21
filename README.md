@@ -352,6 +352,9 @@ and the crates of `specls-VERSION-vendor.tar.xz`, which the release workflow att
 must be the version of the release, like those of `Cargo.toml` and of the VS Code extension. COPR builds it with
 `.copr/Makefile`, which the release workflow triggers through the webhook of the `COPR_WEBHOOK` secret.
 
+`cargo xtask release VERSION` makes a release: it sets the version of the crate, of the VS Code extension and of the
+spec, with a changelog entry of git's user, runs the tests, then commits, tags and pushes to `main`.
+
 ## License
 
 specls is distributed under the [MIT license](LICENSE).
