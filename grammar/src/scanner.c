@@ -114,8 +114,11 @@ enum TokenType {
        dependency name, without blanks between them */
     MACRO_JOIN,
     /* Newline token for explicit line termination */
-    NEWLINE,    /**< Newline character for line-sensitive contexts */
-    END_OF_FILE /**< Empty token at the end of the file */
+    NEWLINE,          /**< Newline character for line-sensitive contexts */
+    END_OF_FILE,      /**< Empty token at the end of the file */
+    MACRO_CLOSE,      /**< Closing brace of a macro expansion on one line */
+    TRAILING_PERCENT, /**< A % before the end of its line, in text */
+    ERROR_SENTINEL    /**< Valid only during error recovery */
 };
 
 /**
@@ -1333,6 +1336,26 @@ static bool try_scan_parametric_macro(TSLexer *lexer,
  * @param[out] id_len Actual length of the identifier
  * @return true if '%' followed by a valid identifier was found
  */
+/**
+ * @brief Scans the end of a % that only blanks follow up to the end of the line
+ *
+ * rpm keeps such a % as it is. The % must be consumed already. The token
+ * ends after it.
+ */
+static bool scan_trailing_percent(TSLexer *lexer)
+{
+    lexer->mark_end(lexer);
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+        lexer->advance(lexer, false);
+    }
+    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
+        lexer->lookahead == '\r') {
+        lexer->result_symbol = TRAILING_PERCENT;
+        return true;
+    }
+    return false;
+}
+
 static bool consume_percent_and_identifier(TSLexer *lexer,
                                            char *id_buf,
                                            size_t buf_size,
@@ -1374,11 +1397,14 @@ static bool consume_percent_and_identifier(TSLexer *lexer,
  *
  * @param lexer The lexer
  */
-static void skip_leading_whitespace(TSLexer *lexer)
+static uint32_t skip_leading_whitespace(TSLexer *lexer)
 {
+    uint32_t count = 0;
     while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
         lexer->advance(lexer, true);
+        count++;
     }
+    return count;
 }
 
 /**
@@ -1455,15 +1481,17 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
      * IMPORTANT: Don't skip whitespace when content tokens (EXPAND_CODE,
      * SCRIPT_CODE) are valid - they need to capture whitespace as content.
      */
+    /* The blanks skipped since the last line end */
+    uint32_t blanks = 0;
+    bool skipped_whitespace = false;
+
     if (!valid_symbols[EXPAND_CODE] && !valid_symbols[SCRIPT_CODE]) {
         /*
          * Only skip blanks before the end of the file: the grammar ends the
          * line itself when there is a newline.
          */
         if (valid_symbols[END_OF_FILE]) {
-            while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
-                lexer->advance(lexer, true);
-            }
+            blanks = skip_leading_whitespace(lexer);
             if (lexer->eof(lexer)) {
                 lexer->mark_end(lexer);
                 lexer->result_symbol = END_OF_FILE;
@@ -1471,9 +1499,23 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
             }
         }
 
+        /*
+         * A macro expansion like %{name} ends on its line. This code does not
+         * run during error recovery, where every token is valid, EXPAND_CODE
+         * included.
+         */
+        bool in_macro = valid_symbols[MACRO_CLOSE];
+
+        /*
+         * Inside such an expansion, the scanner emits the line end where the
+         * grammar does not expect it. The error then stays on the line,
+         * instead of taking the next lines as arguments.
+         */
+        bool emit_newline = valid_symbols[NEWLINE] || in_macro;
+
         while (isspace(lexer->lookahead)) {
             if (lexer->lookahead == '\n') {
-                if (valid_symbols[NEWLINE]) {
+                if (emit_newline) {
                     /* Emit newline token */
                     lexer->advance(lexer, false);
                     lexer->mark_end(lexer);
@@ -1482,7 +1524,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                 }
                 /* Skip newline as whitespace */
             } else if (lexer->lookahead == '\r') {
-                if (valid_symbols[NEWLINE]) {
+                if (emit_newline) {
                     /* Handle \r\n or just \r */
                     lexer->advance(lexer, false);
                     if (lexer->lookahead == '\n') {
@@ -1494,10 +1536,21 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                 }
                 /* Skip carriage return as whitespace */
             }
-            if (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+            bool line_end =
+                lexer->lookahead == '\n' || lexer->lookahead == '\r';
+            if (line_end) {
                 at_line_start = true;
             }
             lexer->advance(lexer, true); /* skip */
+            blanks = line_end ? 0 : blanks + 1;
+            skipped_whitespace = true;
+        }
+
+        if (in_macro && lexer->lookahead == '}') {
+            lexer->advance(lexer, false);
+            lexer->mark_end(lexer);
+            lexer->result_symbol = MACRO_CLOSE;
+            return true;
         }
     }
 
@@ -1542,10 +1595,17 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
         bool allow_parametric = !in_scriptlet_context(valid_symbols);
 
         /* Skip any remaining whitespace */
-        skip_leading_whitespace(lexer);
+        blanks += skip_leading_whitespace(lexer);
 
         if (lexer->lookahead == '%') {
             lexer->mark_end(lexer);
+
+            /*
+             * rpm reads a conditional only at the start of a line, after
+             * blanks. Elsewhere, %if is text, like an unknown macro.
+             */
+            bool line_start =
+                conditionals_valid && lexer->get_column(lexer) == blanks;
 
             char keyword[64];
             size_t keyword_len = 0;
@@ -1565,8 +1625,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                 }
 
                 /* Try conditional (highest priority among keywords) */
-                if (conditionals_valid &&
-                    is_cond_keyword(keyword, keyword_len)) {
+                if (line_start && is_cond_keyword(keyword, keyword_len)) {
                     if (try_scan_conditional(scanner,
                                              lexer,
                                              valid_symbols,
@@ -1596,8 +1655,16 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                         return true;
                     }
                 }
+            } else if (keyword_len == 0 && valid_symbols[TRAILING_PERCENT]) {
+                return scan_trailing_percent(lexer);
             }
         }
+    }
+
+    /* A % that only blanks follow up to the end of the line, in text */
+    if (valid_symbols[TRAILING_PERCENT] && lexer->lookahead == '%') {
+        lexer->advance(lexer, false);
+        return scan_trailing_percent(lexer);
     }
 
     /*
@@ -1607,18 +1674,32 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
         valid_symbols[SIMPLE_MACRO] || valid_symbols[NEGATED_MACRO] ||
         valid_symbols[SPECIAL_MACRO] || valid_symbols[ESCAPED_PERCENT];
 
-    if (macros_valid) {
-        return scan_macro(lexer, valid_symbols);
+    /*
+     * During error recovery, every token is valid. A word would then be the
+     * name of a macro, even without its %, and the parser could not resume
+     * at the next tag or section.
+     */
+    if (macros_valid && !valid_symbols[ERROR_SENTINEL]) {
+        /*
+         * The name of a macro follows its % right away. A lone % at the end
+         * of a line must not take the % of the next line as %%.
+         */
+        return !skipped_whitespace && scan_macro(lexer, valid_symbols);
     }
 
     /*
      * 3. Contextual content tokens - only valid inside specific constructs
      *
-     * These are checked LAST because they are greedy and would consume
-     * section keywords during error recovery if checked earlier.
+     * These are checked LAST because they are greedy. They would consume
+     * the rest of the file during error recovery, so they are not scanned
+     * then.
      * - EXPAND_CODE: content inside %{expand:...}
      * - SCRIPT_CODE: content inside %(...)
      */
+    if (valid_symbols[ERROR_SENTINEL]) {
+        return false;
+    }
+
     if (valid_symbols[EXPAND_CODE] && scan_expand_content(lexer)) {
         lexer->result_symbol = EXPAND_CODE;
         return true;
