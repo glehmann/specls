@@ -41,8 +41,9 @@ editor that speaks LSP, and comes as an extension for VS Code.
 > [!WARNING]
 > rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints the specs as
 > you type them, and those of the whole workspace when it starts. For specs you don't trust, use `--linter rpmcrab`, or
-> run specls [in a container](#in-containers), which has no network. specls itself never asks rpm to expand a spec: it
-> shows the macros from their definitions.
+> run specls [in a container](#in-containers), which has no network. Outside a container, specls itself never asks rpm
+> to expand a spec: it shows the macros from their definitions. In a container, it runs `rpmspec -P` on the spec,
+> whatever the linter, to show what rpm expands a macro to on hover, and the spec as rpm sees it.
 
 ## Getting started
 
