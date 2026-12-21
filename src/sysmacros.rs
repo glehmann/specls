@@ -131,7 +131,7 @@ fn rpm(args: &[&str]) -> Result<String> {
 /// The macros a macro file defines, with their 0-based lines: a line starting
 /// with `%name`, followed by blanks or parametric options, that does not
 /// continue the previous line.
-fn definitions(text: &str) -> Vec<(String, u32)> {
+pub fn definitions(text: &str) -> Vec<(String, u32)> {
     let mut found = Vec::new();
     let mut continued = false;
     for (i, line) in text.lines().enumerate() {

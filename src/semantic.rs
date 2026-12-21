@@ -1,12 +1,14 @@
 //! Semantic tokens: the highlighting of the grammar's `highlights.scm`, for
-//! the editors that color the specs with the server.
+//! the editors that color the specs and rpm's macro files with the server.
 
 use std::sync::LazyLock;
 
-use lsp_types::{SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokensLegend};
-use tree_sitter::{Query, QueryCursor, StreamingIterator};
+use lsp_types::{
+    Position, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokensLegend,
+};
+use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator, Tree};
 
-use crate::document::Document;
+use crate::{document::Document, sysmacros};
 
 const HIGHLIGHTS: &str = include_str!("../grammar/queries/highlights.scm");
 
@@ -80,15 +82,61 @@ fn token(capture: &str) -> Option<Token> {
     Some((index, bits))
 }
 
-/// The tokens of `doc`, encoded relative to each other. The captures are
-/// painted in the order the query gives them, each over those before, like
-/// Neovim: a later pattern overrides an earlier one on the same node. The
-/// tokens stop at the line ends, for the clients without multiline tokens.
+/// The tokens of `doc`, encoded relative to each other.
 pub fn tokens(doc: &Document) -> Vec<SemanticToken> {
+    encode(doc, &paint(&doc.text, &doc.tree))
+}
+
+/// The tokens of one of rpm's macro files. The grammar reads a definition,
+/// `%name body`, as the expansion of `%name`, so each definition is parsed
+/// as `%define name body`, like in a spec. The `%` takes the color of the
+/// name.
+pub fn macro_file_tokens(doc: &Document) -> Vec<SemanticToken> {
+    const DEFINE: &str = "define ";
+    let percents: Vec<usize> = sysmacros::definitions(&doc.text)
+        .into_iter()
+        .map(|(_, line)| {
+            doc.offset(Position::new(line, 0)) + doc.line(line as usize).find('%').unwrap_or(0)
+        })
+        .collect();
+    let mut text = String::with_capacity(doc.text.len() + percents.len() * DEFINE.len());
+    let mut from = 0;
+    for &percent in &percents {
+        text.push_str(&doc.text[from..=percent]);
+        text.push_str(DEFINE);
+        from = percent + 1;
+    }
+    text.push_str(&doc.text[from..]);
+    let mut parser = Parser::new();
+    let Some(tree) =
+        parser.set_language(&crate::RPMSPEC.into()).ok().and(parser.parse(&text, None))
+    else {
+        return Vec::new();
+    };
+    let painted = paint(&text, &tree);
+    let mut shift = 0;
+    let mut percents = percents.into_iter().peekable();
+    let mapped: Vec<_> = (0..doc.text.len())
+        .map(|i| {
+            if percents.next_if_eq(&i).is_some() {
+                shift += DEFINE.len();
+                painted[i + shift + 1]
+            } else {
+                painted[i + shift]
+            }
+        })
+        .collect();
+    encode(doc, &mapped)
+}
+
+/// The token of each byte of `text`. The captures are painted in the order
+/// the query gives them, each over those before, like Neovim: a later
+/// pattern overrides an earlier one on the same node.
+fn paint(text: &str, tree: &Tree) -> Vec<Option<Token>> {
     let (query, tokens) = &*QUERY;
-    let mut painted: Vec<Option<Token>> = vec![None; doc.text.len()];
+    let mut painted: Vec<Option<Token>> = vec![None; text.len()];
     let mut cursor = QueryCursor::new();
-    let mut captures = cursor.captures(query, doc.tree.root_node(), doc.text.as_bytes());
+    let mut captures = cursor.captures(query, tree.root_node(), text.as_bytes());
     while let Some((m, index)) = captures.next() {
         let capture = m.captures()[*index];
         if query.capture_names()[capture.index as usize].starts_with('_') {
@@ -96,6 +144,13 @@ pub fn tokens(doc: &Document) -> Vec<SemanticToken> {
         }
         painted[capture.node.byte_range()].fill(tokens[capture.index as usize]);
     }
+    painted
+}
+
+/// The tokens of `doc`, from the token of each byte, encoded relative to each
+/// other. The tokens stop at the line ends, for the clients without multiline
+/// tokens.
+fn encode(doc: &Document, painted: &[Option<Token>]) -> Vec<SemanticToken> {
     let mut encoded = Vec::new();
     let (mut line, mut character) = (0, 0);
     let mut start = 0;
@@ -153,6 +208,50 @@ mod tests {
                 (line, character, word, TYPES[t.token_type as usize].as_str().to_string())
             })
             .collect()
+    }
+
+    #[test]
+    fn macro_files_are_highlighted_as_definitions() {
+        let text = "\
+# The libraries.
+%_libdir\t%{_exec_prefix}/%{_lib}
+%py_build(n:) %{?n:-n %{n}} \\
+%setup %{-n}
+";
+        let d = Document::new(
+            &mut crate::document::tests::parser(),
+            "file:///usr/lib/rpm/macros".parse().unwrap(),
+            1,
+            text.into(),
+        )
+        .unwrap();
+        let (mut line, mut character) = (0, 0);
+        let tokens: Vec<_> = macro_file_tokens(&d)
+            .into_iter()
+            .map(|t| {
+                line += t.delta_line;
+                character =
+                    if t.delta_line == 0 { character + t.delta_start } else { t.delta_start };
+                let units: Vec<u16> = d.line(line as usize).encode_utf16().collect();
+                let range = character as usize..(character + t.length) as usize;
+                let word = String::from_utf16(&units[range]).unwrap();
+                (line, word, TYPES[t.token_type as usize].as_str().to_string())
+            })
+            .collect();
+        let has = |line, word: &str, kind: &str| {
+            assert!(
+                tokens.iter().any(|(l, w, k)| *l == line && w == word && k == kind),
+                "no {kind} {word} on line {line} in {tokens:?}"
+            );
+        };
+        has(0, "# The libraries.", "comment");
+        has(1, "%_libdir", "macro");
+        has(1, "_exec_prefix", "macro");
+        has(2, "%py_build", "macro");
+        has(2, "n", "macro");
+        // The continuation of a definition is no definition.
+        assert!(!tokens.iter().any(|(_, w, _)| w == "%setup"), "{tokens:?}");
+        has(3, "-n", "parameter");
     }
 
     #[test]

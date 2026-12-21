@@ -727,6 +727,15 @@ impl Server {
     /// in rpm's files, else in the file itself. The other requests have no answer.
     fn macro_file_request(&mut self, request: Request) -> Response {
         match request.method.as_str() {
+            SemanticTokensFullRequest::METHOD => {
+                self.respond::<SemanticTokensFullRequest>(request, |s, p| {
+                    let data = semantic::macro_file_tokens(s.doc(&p.text_document.uri)?);
+                    Ok(Some(lsp_types::SemanticTokensResult::Tokens(lsp_types::SemanticTokens {
+                        result_id: None,
+                        data,
+                    })))
+                })
+            }
             DocumentSymbolRequest::METHOD => {
                 self.respond::<DocumentSymbolRequest>(request, |s, p| {
                     let symbols = sysmacros::symbols(s.doc(&p.text_document.uri)?);
