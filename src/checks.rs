@@ -538,7 +538,7 @@ git am %{PATCH2}
             ]
         );
         // Declared at once, after the last patch, and completed after a Patch tag.
-        let actions = crate::actions::actions(&d, &[], None);
+        let actions = crate::actions::actions(&d, &[], None, true);
         let lsp_types::CodeActionOrCommand::CodeAction(declare) = &actions[0] else { panic!() };
         assert_eq!(declare.title, "Declare stray.patch");
         let edit = &declare.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri][0];

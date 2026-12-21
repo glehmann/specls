@@ -32,8 +32,8 @@ editor that speaks LSP, and comes as an extension for VS Code.
   the workspace.
 - **Hover and inlay hints**: specls shows the values of the macros, rpm's manual for the tags and sections, rpmlint's
   explanations, and the version of the dependencies.
-- **Code actions**: specls fixes findings, suppresses those you accept, declares patch files, and adds changelog
-  entries.
+- **Code actions**: specls fixes findings, suppresses those you accept, declares patch files, adds changelog entries,
+  and bumps the release.
 - **Inactive code**: specls fades the branches of the `%if` that the build skips, like rust-analyzer does.
 - **Containers**: `--container IMAGE` runs specls in a container of the distribution of your specs, with its macros,
   its linter and its repositories.
@@ -216,6 +216,11 @@ Other actions:
 - **Add a changelog entry** at the top of `%changelog`, with today's date and rpm's `%packager`, or else git's user. The
   entry has the spec's `[epoch:]version-release` when its simple macros resolve it. specls adds none with
   `%autochangelog`.
+- **Bump the release**, with a changelog entry for the new release. The last number of `Release` outside macros
+  increments, like the `3` of `%{?xsrel}.3%{?dist}`. When the `Version` isn't the one of the latest changelog entry,
+  the action is **Update to the version** instead: `Release` becomes `1`, followed by the macros it ends with, and the
+  entry says "Update to" the version. specls bumps nothing with `%autorelease`. These are the rules of `xcraft bump`;
+  for the tools that bump the release their way, like xcraft, `--no-bump` hides the action.
 
 ### Highlighting and structure
 
@@ -237,7 +242,7 @@ Other actions:
 
 ```
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
-       [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE]
+       [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
        [--container IMAGE]
 ```
 
@@ -255,6 +260,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
   tabs, as dnf5 doesn't read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, specls runs that
   query on the cache of dnf, or else of yum, once, without refreshing it: the packages are then those of the
   repositories of the system specls runs in, as of the last run of its package manager.
+- `--no-bump`: offer no action bumping the release, for the tools that bump it their way, like xcraft.
 - `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
   [In containers](#in-containers).
 

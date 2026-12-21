@@ -1,5 +1,5 @@
 //! Code actions: fix or suppress a finding of the linter, declare the patch
-//! files, and add a changelog entry.
+//! files, add a changelog entry, and bump the release.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -16,11 +16,13 @@ use lsp_types::{
 use crate::document::Document;
 use crate::links;
 
-/// The actions on `doc`, the findings suppressed in `rpmlintrc` when given.
+/// The actions on `doc`, the findings suppressed in `rpmlintrc` when given,
+/// and the bump of the release with `bump`.
 pub fn actions(
     doc: &Document,
     diagnostics: &[Diagnostic],
     rpmlintrc: Option<&Path>,
+    bump: bool,
 ) -> Vec<CodeActionOrCommand> {
     let mut actions: Vec<CodeActionOrCommand> = diagnostics
         .iter()
@@ -29,9 +31,11 @@ pub fn actions(
         .map(CodeActionOrCommand::CodeAction)
         .collect();
     actions.extend(declare_patches(doc).map(CodeActionOrCommand::CodeAction));
-    actions.extend(
-        changelog_entry(doc, &today(), &packager(doc)).map(CodeActionOrCommand::CodeAction),
-    );
+    let (date, packager) = (today(), packager(doc));
+    actions.extend(changelog_entry(doc, &date, &packager).map(CodeActionOrCommand::CodeAction));
+    if bump {
+        actions.extend(bump_release(doc, &date, &packager).map(CodeActionOrCommand::CodeAction));
+    }
     actions
 }
 
@@ -159,31 +163,132 @@ fn declare_patches(doc: &Document) -> Option<CodeAction> {
 /// Insert a changelog entry for the spec's EVR at the top of `%changelog`,
 /// unless rpmautospec writes the changelog.
 fn changelog_entry(doc: &Document, date: &str, packager: &str) -> Option<CodeAction> {
+    let edit = entry(doc, date, packager, evr(&links::macro_values(doc)), "")?;
+    Some(CodeAction {
+        title: "Add a changelog entry".into(),
+        kind: Some(CodeActionKind::SOURCE),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), vec![edit])]))),
+        ..Default::default()
+    })
+}
+
+/// The insertion of a changelog entry for `evr` at the top of `%changelog`,
+/// with its first item, `item`, unless rpmautospec writes the changelog.
+fn entry(
+    doc: &Document,
+    date: &str,
+    packager: &str,
+    evr: Option<String>,
+    item: &str,
+) -> Option<TextEdit> {
     let header = (0..doc.line_count()).find(|&i| doc.line(i).trim_end() == "%changelog")?;
     let next = (header + 1..doc.line_count()).map(|i| doc.line(i).trim()).find(|l| !l.is_empty());
     if next == Some("%autochangelog") {
         return None;
     }
-    let evr = evr(doc).map(|evr| format!(" - {evr}")).unwrap_or_default();
+    let evr = evr.map(|evr| format!(" - {evr}")).unwrap_or_default();
     let separator = if next.is_some() { "\n" } else { "" };
-    let text = format!("* {date} {packager}{evr}\n- \n{separator}");
+    let text = format!("* {date} {packager}{evr}\n- {item}\n{separator}");
     let at = Position::new(header as u32 + 1, 0);
+    Some(TextEdit::new(Range::new(at, at), text))
+}
+
+/// Bump the release, with a changelog entry, the way xcraft bump does: the
+/// last number of `Release` outside macros, like the 3 of
+/// `%{?xsrel}.3%{?dist}`, increments. When the spec's version is not the one
+/// of its latest changelog entry, `Release` is 1 instead, followed by the
+/// macros it ends with, for the update to that version. There is nothing to
+/// bump with `%autorelease`.
+fn bump_release(doc: &Document, date: &str, packager: &str) -> Option<CodeAction> {
+    let (line, text) = (0..doc.line_count())
+        .map(|i| (i, doc.line(i)))
+        .find(|(_, l)| l.get(..8).is_some_and(|tag| tag.eq_ignore_ascii_case("release:")))?;
+    let release = text[8..].trim();
+    if release.contains("%autorelease") {
+        return None;
+    }
+    let mut values = links::macro_values(doc);
+    let version = values.get("version").and_then(|v| links::expand(v, &values, 0));
+    let (title, new, item) = match (version, latest_version(doc)) {
+        (Some(version), Some(latest)) if version != latest => {
+            let new = format!("1{}", &release[unsuffixed(release).len()..]);
+            (format!("Update to {version}"), new, format!("Update to {version}"))
+        }
+        _ => {
+            let new = bumped(release)?;
+            (format!("Bump the release to {new}"), new, String::new())
+        }
+    };
+    let start =
+        doc.offset(Position::new(line as u32, 0)) + text.len() - text[8..].trim_start().len();
+    let mut edits = vec![TextEdit::new(doc.range(start..start + release.len()), new.clone())];
+    values.insert("release".into(), new);
+    edits.extend(entry(doc, date, packager, evr(&values), &item));
     Some(CodeAction {
-        title: "Add a changelog entry".into(),
-        kind: Some(CodeActionKind::SOURCE),
-        edit: Some(WorkspaceEdit::new(HashMap::from([(
-            doc.uri.clone(),
-            vec![TextEdit::new(Range::new(at, at), text)],
-        )]))),
+        title,
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
         ..Default::default()
     })
 }
 
-/// `[epoch:]version-release`, with the spec's simple macros substituted, or
-/// `None` when they are not enough, as with `%autorelease`.
-fn evr(doc: &Document) -> Option<String> {
-    let values = links::macro_values(doc);
-    let get = |tag: &str| links::expand(values.get(tag)?, &values, 0);
+/// `release` with its last number outside macros incremented, a number
+/// between dots, macros or the ends, and not one of a hash, like 219ab5b.
+fn bumped(release: &str) -> Option<String> {
+    let masked = mask_macros(release);
+    let bytes = masked.as_bytes();
+    let boundary = |i: Option<&u8>| i.is_none_or(|c| matches!(c, b'.' | b'%'));
+    let mut end = masked.len();
+    while end > 0 {
+        let last = masked[..end].rfind(|c: char| c.is_ascii_digit())?;
+        let start = masked[..last].rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + 1);
+        if boundary(start.checked_sub(1).map(|i| &bytes[i])) && boundary(bytes.get(last + 1)) {
+            let number: u64 = release[start..=last].parse().ok()?;
+            return Some(format!("{}{}{}", &release[..start], number + 1, &release[last + 1..]));
+        }
+        end = start;
+    }
+    None
+}
+
+/// `text` with each of its macros replaced by as many `%`.
+fn mask_macros(text: &str) -> String {
+    let mut masked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('%') {
+        masked.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let len = if after.starts_with('{') {
+            after.find('}').map_or(after.len(), |j| j + 1)
+        } else {
+            after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len())
+        };
+        masked.push_str(&"%".repeat(len + 1));
+        rest = &after[len..];
+    }
+    masked.push_str(rest);
+    masked
+}
+
+/// `release` without the macros it ends with, like `%{?dist}`.
+fn unsuffixed(release: &str) -> &str {
+    let masked = mask_macros(release);
+    &release[..masked.trim_end_matches('%').len()]
+}
+
+/// The version of the latest changelog entry, without its epoch nor release:
+/// `1.2` of `* Mon Jan 01 2024 A <a@b> - 1:1.2-3`.
+fn latest_version(doc: &Document) -> Option<String> {
+    let header = (0..doc.line_count()).find(|&i| doc.line(i).trim_end() == "%changelog")?;
+    let entry = (header + 1..doc.line_count()).map(|i| doc.line(i)).find(|l| l.starts_with('*'))?;
+    let (version, _) = entry.split_whitespace().last()?.rsplit_once('-')?;
+    Some(version.rsplit(':').next()?.to_string())
+}
+
+/// `[epoch:]version-release`, with the spec's simple macros, `values`,
+/// substituted, or `None` when they are not enough, as with `%autorelease`.
+fn evr(values: &HashMap<String, String>) -> Option<String> {
+    let get = |tag: &str| links::expand(values.get(tag)?, values, 0);
     let epoch = values.get("epoch").map(|_| get("epoch")).unwrap_or(Some(String::new()))?;
     let epoch = if epoch.is_empty() { String::new() } else { format!("{epoch}:") };
     Some(format!("{epoch}{}-{}", get("version")?, get("release")?))
@@ -387,6 +492,40 @@ echo a\u{a0}b\u{a0}c
         let d = doc("Name: foo\nVersion: 1\nRelease: %autorelease\n%changelog\n");
         let action = changelog_entry(&d, "D", "P").unwrap();
         assert_eq!(action.edit.unwrap().changes.unwrap()[&d.uri][0].new_text, "* D P\n- \n");
+    }
+
+    #[test]
+    fn releases_are_bumped_like_xcraft_does() {
+        assert_eq!(bumped("1%{?dist}").as_deref(), Some("2%{?dist}"));
+        assert_eq!(bumped("%{?xsrel}.3%{?dist}").as_deref(), Some("%{?xsrel}.4%{?dist}"));
+        assert_eq!(bumped("6.%{revision}%{?dist}").as_deref(), Some("7.%{revision}%{?dist}"));
+        assert_eq!(bumped("1.9.219ab5b%{?dist}").as_deref(), Some("1.10.219ab5b%{?dist}"));
+        assert_eq!(bumped("%{?xsrel}%{?dist}"), None);
+        assert_eq!(unsuffixed("%{?xsrel}.3%{?dist}"), "%{?xsrel}.3");
+
+        let edits = |text: &str| -> Option<(String, Vec<String>)> {
+            let d = doc(text);
+            let action = bump_release(&d, "D", "P")?;
+            let edits = &action.edit.unwrap().changes.unwrap()[&d.uri];
+            Some((action.title, edits.iter().map(|e| e.new_text.clone()).collect()))
+        };
+        let spec = "Name: foo\nVersion: 2.0\nRelease:  4%{?dist}\n%changelog\n* Old A <a@b> - 2.0-4\n- x\n";
+        assert_eq!(
+            edits(spec).unwrap(),
+            (
+                "Bump the release to 5%{?dist}".into(),
+                vec!["5%{?dist}".into(), "* D P - 2.0-5\n- \n\n".into()]
+            )
+        );
+        let spec = spec.replace("Version: 2.0", "Version: 2.1");
+        assert_eq!(
+            edits(&spec).unwrap(),
+            (
+                "Update to 2.1".into(),
+                vec!["1%{?dist}".into(), "* D P - 2.1-1\n- Update to 2.1\n\n".into()]
+            )
+        );
+        assert!(edits("Name: foo\nVersion: 1\nRelease: %autorelease\n").is_none());
     }
 
     #[test]

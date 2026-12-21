@@ -71,7 +71,8 @@ const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) }
 
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
-              [--rpmlintrc-dir DIR] [--packages FILE] [--container IMAGE]
+              [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
+              [--container IMAGE]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -103,6 +104,8 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      a line end; by default, those of the cache of dnf or
                      yum, which specls checks the dependencies with only
                      in a container
+  --no-bump          offer no action bumping the release, for the tools that
+                     bump it their way, like xcraft
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpm's manual and the
@@ -145,6 +148,8 @@ struct Options {
     macro_cache: Option<PathBuf>,
     spec_doc: Option<PathBuf>,
     packages: Option<PathBuf>,
+    /// Whether to offer the bump of the release.
+    no_bump: bool,
     lint: lint::Config,
     /// The image of the container to run specls in.
     container: Option<String>,
@@ -160,6 +165,7 @@ fn main() -> Result<()> {
             "--macro-cache" => options.macro_cache = Some(value()?),
             "--spec-doc" => options.spec_doc = Some(value()?),
             "--packages" => options.packages = Some(value()?),
+            "--no-bump" => options.no_bump = true,
             "--linter" => {
                 options.lint.linter = match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,
@@ -327,6 +333,8 @@ struct Server {
     /// Loaded on the first lookup of a macro the spec does not define.
     system_macros: Option<SystemMacros>,
     manual: Option<Manual>,
+    /// Whether to offer the bump of the release.
+    bump: bool,
     /// The packages of the repositories, loaded on the first dependency,
     /// shared with the lint thread.
     repos: Arc<Mutex<Repos>>,
@@ -360,6 +368,7 @@ impl Server {
             macro_cache: options.macro_cache,
             system_macros: None,
             manual: Manual::load(options.spec_doc.as_deref()),
+            bump: !options.no_bump,
             repos,
             lint_config,
             diagnostics,
@@ -628,7 +637,9 @@ impl Server {
                 let doc = s.doc(&p.text_document.uri)?;
                 let rpmlintrc =
                     links::doc_path(doc).and_then(|p| s.lint_config.package_rpmlintrc(&p));
-                Ok(Some(actions::actions(doc, &p.context.diagnostics, rpmlintrc.as_deref())))
+                let found =
+                    actions::actions(doc, &p.context.diagnostics, rpmlintrc.as_deref(), s.bump);
+                Ok(Some(found))
             }),
             ExecuteCommand::METHOD => self.respond::<ExecuteCommand>(request, |s, p| {
                 let [path, filter] = p.arguments.as_slice() else {
