@@ -349,7 +349,8 @@ CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unkn
 
 `dist/specls.spec` builds the RPM package of Fedora and openSUSE, without network. It takes the sources of a release
 and the crates of `specls-VERSION-vendor.tar.xz`, which the release workflow attaches to each release. Its `Version`
-must be the version of the release, like those of `Cargo.toml` and of the VS Code extension.
+must be the version of the release, like those of `Cargo.toml` and of the VS Code extension. COPR builds it with
+`.copr/Makefile`, which the release workflow triggers through the webhook of the `COPR_WEBHOOK` secret.
 
 ## License
 

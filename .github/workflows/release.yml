@@ -56,6 +56,19 @@ jobs:
           cargo vendor --locked vendor > /dev/null
           tar cJf "specls-$VERSION-vendor.tar.xz" vendor
           gh release upload "$VERSION" "specls-$VERSION-vendor.tar.xz"
+      # The packages of Fedora, which COPR builds with .copr/Makefile from the
+      # tarballs of the release: its webhook, in the COPR_WEBHOOK secret,
+      # rebuilds the package once they are there.
+      - name: Build the packages in COPR
+        env:
+          COPR_WEBHOOK: ${{ secrets.COPR_WEBHOOK }}
+        shell: bash
+        run: |
+          if [ -z "$COPR_WEBHOOK" ]; then
+            echo "no COPR_WEBHOOK secret: no build in COPR"
+          else
+            curl --fail --silent --show-error -X POST "$COPR_WEBHOOK"
+          fi
     outputs:
       version: ${{ env.VERSION }}
 
