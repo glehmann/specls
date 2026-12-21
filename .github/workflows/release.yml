@@ -168,17 +168,20 @@ jobs:
       - name: Publish to the Marketplace
         working-directory: editor/vscode
         run: npx vsce publish --oidc --packagePath *.vsix
-      # With a token of Open VSX, the extensions of VSCodium and other editors.
+      # The extensions of VSCodium and other editors. Open VSX trusts this
+      # workflow to publish them, but only once the extension exists there:
+      # the first release publishes it with the token of the OVSX_PAT secret,
+      # to remove afterwards.
       - name: Publish to Open VSX
         working-directory: editor/vscode
         shell: bash
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
-          if [ -z "$OVSX_PAT" ]; then
-            echo "no OVSX_PAT secret: not published to Open VSX"
-          else
+          if [ -n "$OVSX_PAT" ]; then
             npx ovsx publish --packagePath *.vsix
+          else
+            npx ovsx publish --trusted-publishing --packagePath *.vsix
           fi
       - name: Upload the extensions
         env:
