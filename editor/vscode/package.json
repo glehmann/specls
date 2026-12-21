@@ -2,7 +2,7 @@
   "name": "specls",
   "displayName": "specls",
   "description": "RPM spec files: the findings of rpmlint as you type, completion, navigation and highlighting",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publisher": "specls",
   "author": "Gaëtan Lehmann",
   "license": "MIT",
