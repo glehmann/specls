@@ -38,10 +38,24 @@ jobs:
             echo "version does not match editor/vscode/package.json" >&2
             exit 1
           fi
+          if ! grep -q "^Version: *$VERSION$" dist/specls.spec; then
+            echo "version does not match dist/specls.spec" >&2
+            exit 1
+          fi
       - name: Create GitHub release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release create $VERSION --verify-tag --title $VERSION
+      # The crates specls builds with, for the packages of the distributions,
+      # which build without network.
+      - name: Upload the vendored crates
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          cargo vendor --locked vendor > /dev/null
+          tar cJf "specls-$VERSION-vendor.tar.xz" vendor
+          gh release upload "$VERSION" "specls-$VERSION-vendor.tar.xz"
     outputs:
       version: ${{ env.VERSION }}
 

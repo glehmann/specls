@@ -347,6 +347,10 @@ To build a static binary, which runs in containers of any distribution:
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl
 ```
 
+`dist/specls.spec` builds the RPM package of Fedora and openSUSE, without network. It takes the sources of a release
+and the crates of `specls-VERSION-vendor.tar.xz`, which the release workflow attaches to each release. Its `Version`
+must be the version of the release, like those of `Cargo.toml` and of the VS Code extension.
+
 ## License
 
 specls is distributed under the [MIT license](LICENSE).

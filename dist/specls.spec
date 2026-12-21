@@ -1,0 +1,57 @@
+Name:           specls
+Version:        0.4.1
+Release:        1%{?dist}
+Summary:        Language server for RPM spec files
+# specls and its grammar are MIT. The crates it builds with add the others.
+License:        MIT AND Unicode-3.0 AND (Apache-2.0 OR MIT) AND (MIT OR Unlicense)
+URL:            https://github.com/glehmann/specls
+Source0:        %{url}/archive/%{version}/%{name}-%{version}.tar.gz
+# The crates specls builds with, from cargo vendor, attached to each release.
+Source1:        %{url}/releases/download/%{version}/%{name}-%{version}-vendor.tar.xz
+
+BuildRequires:  cargo >= 1.85
+BuildRequires:  gcc
+BuildRequires:  rust >= 1.85
+Requires:       rpm
+Recommends:     rpmlint
+
+%description
+specls is a language server for RPM spec files. It lints them as you type,
+with the linter of rpm and its own checks, and gives the editors completion,
+hover, go to definition, rename, code actions, folding and semantic
+highlighting, with the macros of rpm.
+
+%prep
+%autosetup -a1
+# Both licenses would install as LICENSE.
+cp -p grammar/LICENSE LICENSE.grammar
+mkdir -p .cargo
+cat >.cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+%set_build_flags
+# The flags of Fedora for Rust, or else the debug information for the
+# debuginfo package.
+export RUSTFLAGS="%{?build_rustflags}%{!?build_rustflags:-C debuginfo=2 -C strip=none}"
+cargo build --release --frozen
+
+%install
+install -Dpm 0755 target/release/specls %{buildroot}%{_bindir}/specls
+
+%check
+cargo test --release --frozen
+
+%files
+%license LICENSE LICENSE.grammar
+%doc README.md
+%{_bindir}/specls
+
+%changelog
+* Mon Dec 21 2026 Gaëtan Lehmann <gaetan.lehmann@gmail.com> - 0.4.1-1
+- Package specls
