@@ -74,7 +74,7 @@ const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) }
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-              [--container IMAGE]
+              [--container IMAGE] [--version]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -113,7 +113,8 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      image from it, with the linter, rpmspec, rpm's manual,
                      the packages of macros and the cache of its
                      repositories, at the first run, which a run in a
-                     terminal does alone";
+                     terminal does alone
+  --version          print the version of specls and exit";
 
 /// What a spec holds, for the requests on the whole workspace.
 #[derive(Clone)]
@@ -181,6 +182,10 @@ fn main() -> Result<()> {
             "--spec-doc" => options.spec_doc = Some(value()?),
             "--packages" => options.packages = Some(value()?),
             "--no-bump" => options.no_bump = true,
+            "--version" => {
+                println!("specls {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
             "--linter" => {
                 options.lint.linter = match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,

@@ -275,6 +275,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
 - `--no-bump`: offer no action bumping the release, for the tools that bump it their way, like xcraft.
 - `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
   [In containers](#in-containers).
+- `--version`: print the version of specls and exit.
 
 `--stdio` is accepted and ignored: stdio is the only transport.
 
