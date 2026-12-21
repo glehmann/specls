@@ -26,6 +26,7 @@ mod semantic;
 mod shellcheck;
 mod subpackages;
 mod sysmacros;
+mod warnings;
 mod workspace;
 
 use std::collections::HashMap;

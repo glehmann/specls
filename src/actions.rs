@@ -53,10 +53,11 @@ pub fn actions(
 /// The command showing the spec as rpm sees it, after `rpmspec -P`.
 pub const PREPROCESS: &str = "specls.preprocess";
 
-/// Fix a finding of the linter, on its line, when the line still holds what
-/// it is about: the findings come after the changes of the buffer.
+/// Fix a finding of the linter, or the same one of specls without it, on its
+/// line, when the line still holds what it is about: the findings come after
+/// the changes of the buffer.
 fn fix(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
-    if !matches!(diagnostic.source.as_deref(), Some("rpmcrab" | "rpmlint")) {
+    if !matches!(diagnostic.source.as_deref(), Some("rpmcrab" | "rpmlint" | "specls")) {
         return None;
     }
     let Some(NumberOrString::String(check)) = &diagnostic.code else { return None };
@@ -464,6 +465,19 @@ fn regex_escape(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::document::tests::{doc, parser};
+
+    #[test]
+    fn rpm_warnings_of_specls_are_fixed_too() {
+        let d = doc("Name: foo\nBuildPrereq: make\n# uses %{name}\n");
+        let titles: Vec<String> = crate::warnings::diagnostics(&d, None)
+            .iter()
+            .filter_map(|w| Some(fix(&d, w)?.title))
+            .collect();
+        assert_eq!(
+            titles,
+            ["Replace BuildPrereq with BuildRequires", "Escape %{name} as %%{name}"]
+        );
+    }
 
     /// The line `line` of `text` once the fix of the finding `check` on it,
     /// with `details`, is applied, or `None` when there is no fix.

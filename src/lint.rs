@@ -204,7 +204,10 @@ pub fn lint_loop(
                    uri: &Uri,
                    version: Option<i32>,
                    text: &str| {
-        let mut diagnostics = lint(uri, text, config).unwrap_or_else(|e| {
+        let linted = lint(uri, text, config);
+        // rpmlint has rpm parse the spec, and reports rpm's warnings.
+        let parsed = config.linter == Linter::Rpmlint && linted.is_ok();
+        let mut diagnostics = linted.unwrap_or_else(|e| {
             eprintln!("specls: linting {}: {e:#}", uri.as_str());
             Vec::new()
         });
@@ -221,6 +224,13 @@ pub fn lint_loop(
                 .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
                 .map(|d| d.range)
                 .collect();
+            let active = |d: &Diagnostic| {
+                !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end)
+            };
+            if !parsed {
+                let warnings = crate::warnings::diagnostics(&doc, rpm.as_ref());
+                diagnostics.extend(warnings.into_iter().filter(active));
+            }
             if shellcheck {
                 match crate::shellcheck::check(&doc, &inactive, rpm.as_ref()) {
                     Ok(found) => diagnostics.extend(found),
@@ -233,9 +243,8 @@ pub fn lint_loop(
             if let Some(dependencies) = dependencies {
                 dependencies.macros_of_packages(&doc, &mut diagnostics);
                 // The branches the build skips may name the packages of another distribution.
-                diagnostics.extend(dependencies.check(&doc, &mut parser, open).into_iter().filter(
-                    |d| !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end),
-                ));
+                diagnostics
+                    .extend(dependencies.check(&doc, &mut parser, open).into_iter().filter(active));
             }
         }
         publish(uri.clone(), version, diagnostics);

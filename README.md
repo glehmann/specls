@@ -194,6 +194,23 @@ the packages.
 - the dependencies in the branches of conditionals that the build skips;
 - the whole spec when there are no packages, like in a container without the cache of its package manager.
 
+rpmlint has rpm parse the spec, and reports the warnings of rpm as `specfile-warning`. When rpmlint doesn't run, because
+the linter is rpmcrab or rpmlint isn't installed, specls reports these warnings itself, from the spec's text, without
+running its code:
+
+| Check | What it reports |
+| --- | --- |
+| `second-tag` | A `Summary`, `Group`, `License`, `Vendor`, `Distribution` or `Packager` that the package already gives, in the same language. |
+| `prereq-use`, `buildprereq-use` | The deprecated `PreReq` and `BuildPrereq` tags. |
+| `unversioned-explicit-obsoletes` | An `Obsoletes` without a version, which obsoletes all the versions of the package. |
+| `obsoletes-greater-than` | An `Obsoletes` with `>` or `>=`, which obsoletes the newer versions too. |
+| `multiple-files-sections` | A second `%files` for the same package: rpm keeps only the last one. |
+| `bogus-changelog-date` | A changelog date whose day of the week is wrong, or whose day is not in its month. Like rpm, specls stops after the first entry older than `%_changelog_trimage` before the newest one, which is two years on Fedora. |
+| `macro-in-comment` | A comment in which rpm expands a macro, like `# %global foo 1`, which defines `foo`. rpm expands them in the preamble, in `%description`, in `%files` and in `%changelog`, but not in the scripts. |
+
+specls reports each `Obsoletes` dependency, where rpm reports only the last one of its line. Like the duplicates, the tags
+and sections in the branches of a conditional that exclude each other are not repeated.
+
 ### Completion
 
 specls completes only what can be written where the cursor is:
@@ -256,7 +273,7 @@ resolves them from the one-line definitions and the tags of the spec, without ru
 
 ### Code actions
 
-specls fixes these findings of the linter, on their line:
+specls fixes these findings of the linter, and the same findings of specls without rpmlint, on their line:
 
 | Finding | Fix |
 | --- | --- |

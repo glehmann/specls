@@ -115,7 +115,7 @@ fn branches(node: Node) -> impl Iterator<Item = usize> {
 
 /// Whether `first` is there whenever `other` is: its innermost branch, if
 /// any, holds `other` too.
-fn always_with(first: Node, other: Node) -> bool {
+pub fn always_with(first: Node, other: Node) -> bool {
     branches(first).next().is_none_or(|branch| branches(other).any(|b| b == branch))
 }
 
