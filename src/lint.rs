@@ -224,57 +224,66 @@ pub fn lint_loop(
                    uri: &Uri,
                    version: Option<i32>,
                    text: &str| {
-        let linted = lint(uri, text, config);
-        // rpmlint has rpm parse the spec, and reports rpm's warnings.
-        let parsed = config.linter == Linter::Rpmlint && linted.is_ok();
-        let mut diagnostics = linted.unwrap_or_else(|e| {
-            eprintln!("specls: linting {}: {e:#}", uri.as_str());
-            Vec::new()
-        });
-        let doc = Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
-        let rpm = rpm.get_or_insert_with(|| {
-            crate::sysmacros::Rpm::load()
-                .map_err(|e| eprintln!("specls: reading rpm's macros: {e:#}"))
-                .ok()
-        });
-        if let Ok(doc) = doc {
-            if config.checks {
-                diagnostics.extend(crate::checks::diagnostics(&doc, rpm.as_ref()));
-            } else {
-                diagnostics.extend(crate::checks::syntax(&doc));
-                let inactive =
-                    rpm.iter().flat_map(|r| crate::conditions::inactive(&doc, &r.macros));
-                diagnostics.extend(inactive);
-            }
-            let inactive: Vec<Range> = diagnostics
-                .iter()
-                .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
-                .map(|d| d.range)
-                .collect();
-            let active = |d: &Diagnostic| {
-                !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end)
-            };
-            if !parsed && config.checks {
-                let warnings = crate::warnings::diagnostics(&doc, rpm.as_ref());
-                diagnostics.extend(warnings.into_iter().filter(active));
-            }
-            if shellcheck {
-                match crate::shellcheck::check(&doc, &inactive, rpm.as_ref()) {
-                    Ok(found) => diagnostics.extend(found),
-                    Err(e) => {
-                        eprintln!("specls: {e:#}");
-                        shellcheck = false;
+        // A bug of a check, on one spec, leaves the others checked.
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let linted = lint(uri, text, config);
+            // rpmlint has rpm parse the spec, and reports rpm's warnings.
+            let parsed = config.linter == Linter::Rpmlint && linted.is_ok();
+            let mut diagnostics = linted.unwrap_or_else(|e| {
+                eprintln!("specls: linting {}: {e:#}", uri.as_str());
+                Vec::new()
+            });
+            let doc =
+                Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
+            let rpm = rpm.get_or_insert_with(|| {
+                crate::sysmacros::Rpm::load()
+                    .map_err(|e| eprintln!("specls: reading rpm's macros: {e:#}"))
+                    .ok()
+            });
+            if let Ok(doc) = doc {
+                if config.checks {
+                    diagnostics.extend(crate::checks::diagnostics(&doc, rpm.as_ref()));
+                } else {
+                    diagnostics.extend(crate::checks::syntax(&doc));
+                    let inactive =
+                        rpm.iter().flat_map(|r| crate::conditions::inactive(&doc, &r.macros));
+                    diagnostics.extend(inactive);
+                }
+                let inactive: Vec<Range> = diagnostics
+                    .iter()
+                    .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
+                    .map(|d| d.range)
+                    .collect();
+                let active = |d: &Diagnostic| {
+                    !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end)
+                };
+                if !parsed && config.checks {
+                    let warnings = crate::warnings::diagnostics(&doc, rpm.as_ref());
+                    diagnostics.extend(warnings.into_iter().filter(active));
+                }
+                if shellcheck {
+                    match crate::shellcheck::check(&doc, &inactive, rpm.as_ref()) {
+                        Ok(found) => diagnostics.extend(found),
+                        Err(e) => {
+                            eprintln!("specls: {e:#}");
+                            shellcheck = false;
+                        }
                     }
                 }
+                if let Some(dependencies) = dependencies.as_mut().filter(|_| config.checks) {
+                    dependencies.macros_of_packages(&doc, &mut diagnostics);
+                    // The branches the build skips may name the packages of another distribution.
+                    diagnostics.extend(
+                        dependencies.check(&doc, &mut parser, open).into_iter().filter(active),
+                    );
+                }
             }
-            if let Some(dependencies) = dependencies.as_mut().filter(|_| config.checks) {
-                dependencies.macros_of_packages(&doc, &mut diagnostics);
-                // The branches the build skips may name the packages of another distribution.
-                diagnostics
-                    .extend(dependencies.check(&doc, &mut parser, open).into_iter().filter(active));
-            }
+            diagnostics
+        }));
+        match checked {
+            Ok(diagnostics) => publish(uri.clone(), version, diagnostics),
+            Err(_) => eprintln!("specls: checking {} failed: see the panic above", uri.as_str()),
         }
-        publish(uri.clone(), version, diagnostics);
     };
     loop {
         let job = if !pending.is_empty() {

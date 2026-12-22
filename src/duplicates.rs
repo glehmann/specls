@@ -249,16 +249,12 @@ fn parse(line: &str) -> Line<'_> {
             i += blank;
             continue;
         }
-        let name: String = rest
-            .strip_prefix('%')
-            .unwrap_or_default()
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect();
-        let after = &rest[1 + name.len().min(rest.len() - 1)..];
-        if rest.starts_with('%')
-            && WITH_ARGUMENTS.contains(&name.as_str())
-            && after.starts_with('(')
+        let directive = rest.strip_prefix('%').map(|r| {
+            let len = r.bytes().take_while(u8::is_ascii_alphanumeric).count();
+            (&r[..len], &r[len..])
+        });
+        if let Some((name, after)) = directive
+            .filter(|(name, after)| WITH_ARGUMENTS.contains(name) && after.starts_with('('))
         {
             let Some(end) = after.find(')') else { return parsed };
             if name == "lang" {
@@ -271,9 +267,8 @@ fn parse(line: &str) -> Line<'_> {
                 }
             }
             i += 1 + name.len() + end + 1;
-        } else if rest.starts_with('%')
-            && SIMPLE.contains(&name.as_str())
-            && !after.starts_with('{')
+        } else if let Some((name, _)) =
+            directive.filter(|(name, after)| SIMPLE.contains(name) && !after.starts_with('{'))
         {
             parsed.dir |= name == "dir";
             parsed.exclude |= name == "exclude";
@@ -372,6 +367,9 @@ Name: x
 %files libs
 %endif
 %{_bindir}/c
+%files doc
+%doc Étude.txt
+%doc Étude.txt
 ";
         assert_eq!(
             found(text),
