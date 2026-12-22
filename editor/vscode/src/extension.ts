@@ -16,11 +16,18 @@ function server(context: ExtensionContext): ServerOptions {
 /** The options of the server that the settings give, before those of specls.server.args, which win. */
 function options(config: WorkspaceConfiguration): string[] {
   const args = [];
-  if (config.get("linter") === "rpmcrab") {
-    args.push("--linter", "rpmcrab");
+  const linter = config.get<string>("linter");
+  if (linter && linter !== "rpmlint") {
+    args.push("--linter", linter);
   }
   if (!config.get("shellcheck", true)) {
     args.push("--no-shellcheck");
+  }
+  if (!config.get("checks", true)) {
+    args.push("--no-checks");
+  }
+  for (const code of config.get<string[]>("ignore", [])) {
+    args.push("--ignore", code);
   }
   if (!config.get("bumpRelease", true)) {
     args.push("--no-bump");

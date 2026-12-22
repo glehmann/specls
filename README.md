@@ -328,16 +328,17 @@ Other actions:
 ## Options
 
 ```
-specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
+specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
        [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-       [--no-shellcheck] [--container IMAGE] [--version]
+       [--no-shellcheck] [--no-checks] [--ignore CODE]... [--container IMAGE] [--version]
 ```
 
 - `--macro-cache DIR`: copy the macro files that go to definition points at to `DIR`, at their full path. When specls
   runs in a container, `DIR` is a directory shared with the host at the same path, for the editor to open them.
 - `--spec-doc FILE`: rpm's manual, `spec.md`, when it is not installed, as in containers installed without
   documentation.
-- `--linter rpmlint|rpmcrab`: the linter, rpmlint by default.
+- `--linter rpmlint|rpmcrab|none`: the linter, rpmlint by default. With `none`, no linter runs, and specls reports
+  rpm's parse warnings itself.
 - `--rpmlint-config PATH`: a configuration file of the linter, or a directory of them (`-c`).
 - `--rpmlintrc-dir DIR`: a directory of the filters of each package, `<package>.rpmlintrc`. The package is named after
   the directory of its spec. specls loads these filters after the rpmlintrc files beside the spec, and writes the
@@ -350,6 +351,11 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab]
 - `--no-bump`: offer no action bumping the release, for the tools that bump it their way.
 - `--no-shellcheck`: don't check the shell scripts of the specs with shellcheck. specls checks them by default, when
   shellcheck is installed. See [Diagnostics](#diagnostics).
+- `--no-checks`: don't report the findings of specls's own checks, like `undefined-macro` or rpm's parse warnings. The
+  syntax errors and the inactive branches of the conditionals are still shown.
+- `--ignore CODE`: don't report the findings of code `CODE`, whatever their source: a check of specls, of the linter,
+  or of shellcheck, like `unused-macro` or `SC2086`. It can be repeated. In VS Code, `specls.ignore` in the settings
+  of a workspace does it for one project.
 - `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
   [In containers](#in-containers).
 - `--version`: print the version of specls and exit.

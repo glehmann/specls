@@ -99,11 +99,13 @@
           "type": "string",
           "enum": [
             "rpmlint",
-            "rpmcrab"
+            "rpmcrab",
+            "none"
           ],
           "enumDescriptions": [
             "rpm parses the specs, which runs their shell and Lua code as they are typed.",
-            "Fast, and safe on any spec: rpm doesn't parse it."
+            "Fast, and safe on any spec: rpm doesn't parse it.",
+            "No linter: specls reports rpm's parse warnings itself, with its own checks."
           ],
           "default": "rpmlint",
           "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, or a container."
@@ -112,6 +114,19 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Check the shell scripts of the specs with [shellcheck](https://www.shellcheck.net/), when it is installed."
+        },
+        "specls.checks": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Report the findings of the checks of specls, like the undefined macros. The syntax errors and the inactive branches are shown either way."
+        },
+        "specls.ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "The codes of the findings not to report, whatever their source, like `[\"unused-macro\", \"SC2086\"]`."
         },
         "specls.container": {
           "type": "string",

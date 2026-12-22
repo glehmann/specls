@@ -76,9 +76,10 @@ unsafe extern "C" {
 const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) };
 
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
-              [--linter rpmlint|rpmcrab] [--rpmlint-config PATH]...
+              [--linter rpmlint|rpmcrab|none] [--rpmlint-config PATH]...
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-              [--no-shellcheck] [--container IMAGE] [--version]
+              [--no-shellcheck] [--no-checks] [--ignore CODE]...
+              [--container IMAGE] [--version]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -87,12 +88,12 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
   --spec-doc FILE    rpm's spec manual (spec.md) for hover, when it is not
                      installed, as in containers installed without
                      documentation
-  --linter rpmlint|rpmcrab
+  --linter rpmlint|rpmcrab|none
                      the linter, rpmlint by default; rpmlint has rpm parse
                      the specs, which runs their shell and Lua code as they
                      are typed: for specs that are not trusted, use rpmcrab,
                      or a container without network nor write access to the
-                     project
+                     project; with none, no linter runs
   --rpmlint-config PATH
                      an rpmlint configuration file or directory of them,
                      for the linter
@@ -115,6 +116,11 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
   --no-shellcheck    don't check the scripts of the specs with shellcheck,
                      which they are by default, and which the container
                      installs with --container
+  --no-checks        don't report the findings of specls's own checks, like
+                     the undefined macros, but the syntax errors and the
+                     inactive branches of the conditionals
+  --ignore CODE      don't report the findings of code CODE, whatever their
+                     source, like unused-macro or SC2086
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpmspec, rpm's manual,
@@ -176,6 +182,8 @@ struct Options {
     lint: lint::Config,
     /// The image of the container to run specls in.
     container: Option<String>,
+    /// The codes of the diagnostics not to report.
+    ignore: Vec<String>,
 }
 
 /// The message naming the tools of `config` not on the `PATH`, if any. The
@@ -189,7 +197,8 @@ fn missing_tools(config: &mut lint::Config) -> Option<String> {
             })
         })
     };
-    let tools = ["rpm", "rpmspec", config.linter.name()].into_iter();
+    let linter = (config.linter != lint::Linter::None).then_some(config.linter.name());
+    let tools = ["rpm", "rpmspec"].into_iter().chain(linter);
     let missing: Vec<&str> =
         tools.chain(config.shellcheck.then_some("shellcheck")).filter(|t| !installed(t)).collect();
     config.shellcheck &= !missing.contains(&"shellcheck");
@@ -202,7 +211,6 @@ fn missing_tools(config: &mut lint::Config) -> Option<String> {
 
 fn main() -> Result<()> {
     let mut options = Options::default();
-    options.lint.shellcheck = true;
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut args = argv.iter();
     while let Some(arg) = args.next() {
@@ -220,12 +228,15 @@ fn main() -> Result<()> {
                 options.lint.linter = match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,
                     Some("rpmlint") => lint::Linter::Rpmlint,
+                    Some("none") => lint::Linter::None,
                     _ => return Err(anyhow!(USAGE)),
                 }
             }
             "--rpmlint-config" => options.lint.files.push(value()?),
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
             "--no-shellcheck" => options.lint.shellcheck = false,
+            "--no-checks" => options.lint.checks = false,
+            "--ignore" => options.ignore.push(value()?.to_string_lossy().into_owned()),
             "--container" => options.container = Some(value()?.to_string_lossy().into_owned()),
             // Passed by some clients for the stdio transport, the only one.
             "--stdio" => {}
@@ -265,7 +276,10 @@ fn main() -> Result<()> {
     let sender = connection.sender.clone();
     let diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>> = Arc::default();
     let latest = diagnostics.clone();
-    let publish: Publish = Arc::new(move |uri, version, diagnostics| {
+    let ignore = std::mem::take(&mut options.ignore);
+    let publish: Publish = Arc::new(move |uri, version, mut diagnostics| {
+        diagnostics
+            .retain(|d| !matches!(&d.code, Some(NumberOrString::String(c)) if ignore.contains(c)));
         if let Ok(mut latest) = latest.lock() {
             latest.insert(uri.as_str().to_string(), diagnostics.clone());
         }

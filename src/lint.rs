@@ -19,7 +19,6 @@ use crate::document::Document;
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// The linter, and its configuration beyond what it finds on its own.
-#[derive(Default)]
 pub struct Config {
     pub linter: Linter,
     /// Configuration files or directories (`-c`).
@@ -30,6 +29,21 @@ pub struct Config {
     pub rpmlintrc_dir: Option<PathBuf>,
     /// Whether shellcheck checks the scripts of the specs.
     pub shellcheck: bool,
+    /// Whether specls reports its own findings, beyond the syntax errors
+    /// and the inactive branches.
+    pub checks: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            linter: Linter::default(),
+            files: Vec::new(),
+            rpmlintrc_dir: None,
+            shellcheck: true,
+            checks: true,
+        }
+    }
 }
 
 impl Config {
@@ -61,6 +75,9 @@ impl Config {
     /// leading `check:` line.
     pub fn explain(&self, check: &str) -> Result<String> {
         let name = self.linter.name();
+        if self.linter == Linter::None {
+            return Err(anyhow!("no linter explains {check}"));
+        }
         let output = Command::new(name)
             .args(["--explain", check])
             .output()
@@ -82,6 +99,8 @@ pub enum Linter {
     Rpmlint,
     /// Fast, and safe on any spec: rpm does not parse it.
     Rpmcrab,
+    /// No linter: specls reports rpm's parse warnings itself.
+    None,
 }
 
 impl Linter {
@@ -89,6 +108,7 @@ impl Linter {
         match self {
             Self::Rpmcrab => "rpmcrab",
             Self::Rpmlint => "rpmlint",
+            Self::None => "none",
         }
     }
 }
@@ -218,7 +238,14 @@ pub fn lint_loop(
                 .ok()
         });
         if let Ok(doc) = doc {
-            diagnostics.extend(crate::checks::diagnostics(&doc, rpm.as_ref()));
+            if config.checks {
+                diagnostics.extend(crate::checks::diagnostics(&doc, rpm.as_ref()));
+            } else {
+                diagnostics.extend(crate::checks::syntax(&doc));
+                let inactive =
+                    rpm.iter().flat_map(|r| crate::conditions::inactive(&doc, &r.macros));
+                diagnostics.extend(inactive);
+            }
             let inactive: Vec<Range> = diagnostics
                 .iter()
                 .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
@@ -227,7 +254,7 @@ pub fn lint_loop(
             let active = |d: &Diagnostic| {
                 !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end)
             };
-            if !parsed {
+            if !parsed && config.checks {
                 let warnings = crate::warnings::diagnostics(&doc, rpm.as_ref());
                 diagnostics.extend(warnings.into_iter().filter(active));
             }
@@ -240,7 +267,7 @@ pub fn lint_loop(
                     }
                 }
             }
-            if let Some(dependencies) = dependencies {
+            if let Some(dependencies) = dependencies.as_mut().filter(|_| config.checks) {
                 dependencies.macros_of_packages(&doc, &mut diagnostics);
                 // The branches the build skips may name the packages of another distribution.
                 diagnostics
@@ -334,6 +361,7 @@ fn lint(uri: &Uri, text: &str, config: &Config) -> Result<Vec<Diagnostic>> {
     let findings = match config.linter {
         Linter::Rpmcrab => rpmcrab(&path, text, config)?,
         Linter::Rpmlint => rpmlint(&path, text, config)?,
+        Linter::None => Vec::new(),
     };
     let lines: Vec<&str> = text.lines().collect();
     let source = config.linter.name();

@@ -36,10 +36,15 @@ specls needs `rpm` for the macros, and a linter: `rpmlint` by default, or
 - `specls.server.path`: the command running the server, `specls`, or a
   command running it. By default, the binary of the extension, else `specls`
   from the `PATH`.
-- `specls.linter`: the linter, `rpmlint` by default, or `rpmcrab`, which is
-  safe on specs that are not trusted.
+- `specls.linter`: the linter, `rpmlint` by default, `rpmcrab`, which is
+  safe on specs that are not trusted, or `none`.
 - `specls.shellcheck`: check the scripts with shellcheck, when it is
   installed. On by default.
+- `specls.checks`: report the findings of specls's own checks, like the
+  undefined macros. On by default. The syntax errors and the inactive
+  branches are shown either way.
+- `specls.ignore`: the codes of the findings not to report, whatever their
+  source, like `["unused-macro", "SC2086"]`.
 - `specls.container`: the image of the distribution of the specs, to run the
   server in a container of it.
 - `specls.bumpRelease`: offer the actions that bump the release. On by
