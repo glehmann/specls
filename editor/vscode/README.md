@@ -27,8 +27,13 @@ to the spec that provides it, or bump the release and add a changelog entry in o
 The extension includes the Linux server for x86_64 and arm64. On macOS or Windows, use VS Code Remote Development
 to open a Linux workspace over SSH, in a dev container or in WSL.
 
+specls uses `rpm` to read system macros. You can also install these optional tools: ShellCheck to check shell scripts,
+rpmlint or rpmcrab for more diagnostics, and `rpmspec`, from `rpm-build`, for macro expansion. If a tool that specls
+needs is missing, it tells you at startup and continues without it. When you set `specls.container`, specls installs
+ShellCheck, rpmlint and `rpm-build` in the image for you.
+
 Install the tools where the extension runs. For a remote workspace, that means the SSH host, dev container or WSL
-distribution. On Fedora:
+distribution. For example, on Fedora:
 
 ```sh
 sudo dnf install rpm-build rpmlint ShellCheck
@@ -39,9 +44,6 @@ On openSUSE:
 ```sh
 sudo zypper install rpm-build rpmlint ShellCheck
 ```
-
-specls reads system macros with `rpm` and uses `rpmspec` from `rpm-build` for macro expansion. If a tool is missing,
-specls tells you at startup and continues without it. The built-in checks work without an external linter.
 
 The server starts only after you trust the workspace. In Restricted Mode, the extension provides syntax highlighting
 only.
