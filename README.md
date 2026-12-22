@@ -43,15 +43,15 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
 - **Apply quick fixes.** Declare patch files, remove duplicate entries or escape a macro in `%changelog`.
 - **Target another distribution.** Use its macros, linter and package repositories [in a container](#in-containers).
 
-> [!WARNING]
-> By default, specls runs rpmlint and expands macros on hover only when running in a container.
+> [!NOTE]
+> Outside a container, specls doesn't run rpmlint or expand macros on hover unless you ask it to.
 >
-> Both linters, rpmlint and rpmcrab, rely on RPM to parse specs. Parsing a spec, whether to lint it or expand its
-> macros, runs its shell and Lua code. specls lints specs as you type and scans the entire workspace at startup,
-> including specs you haven't opened. The container has no network access but can modify files in your workspace.
+> If you trust your specs, enable linting with `--linter rpmlint` or `--linter rpmcrab`. Both options also enable macro
+> expansion on hover. Use `--expand` alone to enable macro expansion without linting.
 >
-> If you trust your specs, you can enable linting outside a container with `--linter rpmlint` or `--linter rpmcrab`.
-> Both options also enable macro expansion on hover. Use `--expand` alone to enable macro expansion without linting.
+> These features are opt-in because RPM runs a spec's shell and Lua code when it parses it, and specls checks all the
+> specs in the workspace, not only the open ones. In a container, that code has no network access but can modify files
+> in your workspace.
 
 ## Getting started
 

@@ -46,14 +46,13 @@ specls tells you at startup and continues without it. The built-in checks work w
 The server starts only after you trust the workspace. In Restricted Mode, the extension provides syntax highlighting
 only.
 
-> **Warning:** By default, specls runs rpmlint and expands macros on hover only when running in a container.
+> **Note:** Outside a container, specls doesn't run rpmlint or expand macros on hover unless you ask it to.
 >
-> Both rpmlint and rpmcrab use RPM to parse specs. Parsing a spec, whether to lint it or expand its macros, runs its
-> shell and Lua code. specls checks specs as you type and scans the workspace at startup, including specs you haven't
-> opened. Code running in a container can still modify your workspace.
+> If you trust your specs, set `specls.linter` to `rpmlint` or `rpmcrab` to enable linting. Both choices also enable
+> macro expansion on hover. To enable expansion alone, set `specls.expand` to `on`.
 >
-> If you trust your specs, set `specls.linter` to `rpmlint` or `rpmcrab` to enable linting outside a container.
-> Both choices also enable macro expansion on hover. To enable expansion alone, set `specls.expand` to `on`.
+> These features are opt-in because RPM runs a spec's shell and Lua code when it parses it, and specls checks all the
+> specs in the workspace, not only the open ones. In a container, that code can still modify your workspace.
 
 Open a `.spec` file and type `%{` to see the available macros. Hover over `%{version}` to see the value of the
 `Version` tag. specls can read simple values like this without running RPM on the spec.
