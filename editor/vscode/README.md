@@ -3,6 +3,10 @@
 specls checks RPM spec files as you type in VS Code. Spot a missing patch before you build, jump from a dependency
 to the spec that provides it, or bump the release and add a changelog entry in one action.
 
+![VS Code showing inline macro values in Source0 and the Quick Fix menu on the second gcc dependency](https://raw.githubusercontent.com/glehmann/specls/main/docs/screenshot-vscode.png)
+
+*specls shows the package name and version inline and offers a quick fix to remove the duplicate `BuildRequires: gcc`.*
+
 ## Features
 
 - **Catch mistakes without saving.** specls flags undefined macros, unapplied patches, duplicate dependencies and

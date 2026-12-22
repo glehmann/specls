@@ -26,7 +26,9 @@ package, hover over a macro to see its value, or bump the release and add a chan
 
 Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor that supports LSP.
 
-![Helix showing rpmlint's explanation of why a macro in %changelog needs escaping](docs/screenshot.png)
+![The LZ4 spec with inactive branches faded, an undefined macro underlined and a hover showing two definitions of %{_libdir}](docs/screenshot.png)
+
+*specls flags the typo `%{_libdri}` in `%build`. Hovering over `%{_libdir}` in `%install` shows that RPM expands it to `/app/lib64`.*
 
 ## Highlights
 
