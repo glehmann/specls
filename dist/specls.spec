@@ -20,10 +20,10 @@ Requires:       rpm
 Recommends:     rpmlint
 
 %description
-specls is a language server for RPM spec files. It lints them as you type,
-with the linter of rpm and its own checks, and gives the editors completion,
-hover, go to definition, rename, code actions, folding and semantic
-highlighting, with the macros of rpm.
+specls is a language server for RPM spec files. It checks them as you type,
+and can also run rpmlint, rpmcrab and ShellCheck. It gives the editors
+completion, hover, go to definition, rename, code actions, folding and
+semantic highlighting, with the macros of rpm.
 
 %prep
 %autosetup -a1

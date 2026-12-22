@@ -1,7 +1,7 @@
 {
   "name": "specls",
   "displayName": "specls",
-  "description": "RPM spec files: the findings of rpmlint as you type, completion, navigation and highlighting",
+  "description": "Catch mistakes in RPM spec files as you type. Complete, navigate and refactor specs for Fedora, openSUSE, Mageia and more.",
   "version": "0.5.1",
   "publisher": "specls",
   "author": "Gaëtan Lehmann",
@@ -20,7 +20,13 @@
     "spec",
     "rpmspec",
     "rpmlint",
-    "fedora"
+    "shellcheck",
+    "packaging",
+    "fedora",
+    "opensuse",
+    "mageia",
+    "rhel",
+    "centos"
   ],
   "engines": {
     "vscode": "^1.82.0"
@@ -31,7 +37,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "The server is not started, as the linter runs the code of the specs: they are only highlighted."
+      "description": "The server starts only in trusted workspaces, as RPM can run code from the specs. Specs are still highlighted."
     }
   },
   "main": "./dist/extension.js",
