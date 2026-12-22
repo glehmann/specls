@@ -239,10 +239,14 @@ def podman_env(tmp):
         f'graphroot = "{tmp}/data/containers/storage"\n'
         f'runroot = "{tmp}/run/containers"\n'
     )
+    # systemd, the default, needs the session of the user, which is not in this runtime directory.
+    conf = tmp / "containers.conf"
+    conf.write_text('[engine]\ncgroup_manager = "cgroupfs"\n')
     return os.environ | {
         "XDG_DATA_HOME": f"{tmp}/data",
         "XDG_RUNTIME_DIR": f"{tmp}/run",
         "CONTAINERS_STORAGE_CONF": str(storage),
+        "CONTAINERS_CONF_OVERRIDE": str(conf),
     }
 
 
