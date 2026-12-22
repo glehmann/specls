@@ -35,7 +35,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
@@ -76,7 +76,7 @@ unsafe extern "C" {
 const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) };
 
 const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
-              [--linter rpmlint|rpmcrab|none] [--rpmlint-config PATH]...
+              [--linter rpmlint|rpmcrab|none] [--rpmlint-config PATH]
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
               [--no-shellcheck] [--no-checks] [--ignore CODE]...
               [--expand | --no-expand] [--container IMAGE] [--version]
@@ -269,7 +269,12 @@ fn main() -> Result<()> {
                     _ => return Err(anyhow!(USAGE)),
                 })
             }
-            "--rpmlint-config" => options.lint.files.push(value()?),
+            // Not repeated, as rpmlint loads only the last one it is given.
+            "--rpmlint-config" => {
+                if options.lint.config.replace(value()?).is_some() {
+                    bail!("--rpmlint-config is given twice: give a directory of the files instead");
+                }
+            }
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
             "--no-shellcheck" => options.lint.shellcheck = false,
             "--no-checks" => options.lint.checks = false,
@@ -301,7 +306,7 @@ fn main() -> Result<()> {
         let mounts = [&options.spec_doc, &options.packages, &options.lint.rpmlintrc_dir]
             .into_iter()
             .flatten()
-            .chain(&options.lint.files)
+            .chain(&options.lint.config)
             .chain(&options.macro_cache)
             .cloned()
             .collect();

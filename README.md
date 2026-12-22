@@ -178,7 +178,7 @@ the available quick fixes.
 
 ```
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
-       [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
+       [--rpmlint-config PATH] [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
        [--no-shellcheck] [--no-checks] [--ignore CODE]... [--expand | --no-expand]
        [--container IMAGE] [--version]
 ```
@@ -193,7 +193,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
 | `--no-bump` | Hide release bump actions if another tool manages your releases. |
 | `--container IMAGE` | Run specls [in a container](#in-containers) based on `IMAGE`. |
 | `--packages FILE` | Read package data from `FILE` for completion, hover and `package-not-found` checks. |
-| `--rpmlint-config PATH` | Add a linter configuration file or directory. Repeat for each path. |
+| `--rpmlint-config PATH` | Add a linter configuration file, or a directory of `*.toml` files. |
 | `--rpmlintrc-dir DIR` | Load `DIR/<package>.rpmlintrc` after the filters in the spec's directory. |
 | `--macro-cache DIR` | Copy RPM macro files to `DIR` so your editor can open them with Go to Definition. |
 | `--spec-doc FILE` | Use `FILE` for hover help if RPM's `spec.md` isn't installed. |

@@ -20,8 +20,8 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 /// The linter, and its configuration beyond what it finds on its own.
 pub struct Config {
     pub linter: Linter,
-    /// Configuration files or directories (`-c`).
-    pub files: Vec<PathBuf>,
+    /// A configuration file or directory (`-c`).
+    pub config: Option<PathBuf>,
     /// A directory of the filters of each package, `<package>.rpmlintrc`,
     /// the package named after the directory of its spec, loaded after the
     /// rpmlintrc files beside the spec.
@@ -37,7 +37,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             linter: Linter::default(),
-            files: Vec::new(),
+            config: None,
             rpmlintrc_dir: None,
             shellcheck: true,
             checks: true,
@@ -55,8 +55,8 @@ impl Config {
     /// The linter's arguments, with the filters of `rpmlintrcs`.
     fn args(&self, rpmlintrcs: &[PathBuf]) -> Vec<PathBuf> {
         let mut args = vec![PathBuf::from("--ignore-unused-rpmlintrc")];
-        for file in &self.files {
-            args.extend([PathBuf::from("-c"), file.clone()]);
+        if let Some(config) = &self.config {
+            args.extend([PathBuf::from("-c"), config.clone()]);
         }
         for rc in rpmlintrcs {
             args.extend([PathBuf::from("-r"), rc.clone()]);
@@ -637,7 +637,7 @@ mod tests {
         }
         let spec = pkg.join("foo.spec");
         let config = Config {
-            files: vec!["/c".into()],
+            config: Some("/c".into()),
             rpmlintrc_dir: Some(lint.clone()),
             ..Default::default()
         };

@@ -29,7 +29,7 @@ impl Workspace {
             find_specs(root, DEPTH, &mut specs);
         }
         let configs = config
-            .files
+            .config
             .iter()
             .flat_map(|path| match std::fs::read_dir(path) {
                 Ok(entries) => entries.filter_map(|e| Some(e.ok()?.path())).collect(),
@@ -141,7 +141,7 @@ mod tests {
         std::os::unix::fs::symlink(root.join("lint/rpmlint.toml"), dir.join("config/rpmlint.toml"))
             .unwrap();
         let config = lint::Config {
-            files: vec![dir.join("config")],
+            config: Some(dir.join("config")),
             rpmlintrc_dir: Some(root.join("lint")),
             ..Default::default()
         };
