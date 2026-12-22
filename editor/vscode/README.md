@@ -46,8 +46,10 @@ The server starts only once you trust the workspace. Until then, in Restricted M
 specs.
 
 > **Warning**: rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints
-> the specs you open, and all the specs of the workspace when it starts. For specs you don't trust, set `specls.linter`
-> to `rpmcrab`, without a container: a container protects the system, but not the workspace, which it can write.
+> the specs you open, and all the specs of the workspace when it starts. With rpmlint, and in a container, specls also
+> has rpm expand the macros on hover. For specs you don't trust, set `specls.linter` to `rpmcrab`, without a
+> container: rpm then runs no code of the specs, unless `specls.expand` is `on`. A container protects the system, but
+> not the workspace, which it can write.
 
 Open a `.spec` file to try it: hover over `%{version}` to see its value, or type `%{` to see the macros.
 
@@ -79,6 +81,7 @@ also restarts when a setting of specls changes.
 | `specls.checks` | on | Reports the findings of the checks of specls. The syntax errors and the inactive branches are shown either way. |
 | `specls.ignore` | `[]` | The codes of the findings not to report, whatever their source, like `unused-macro` or `SC2086`. |
 | `specls.container` | | The image of a distribution, to run the server in a container of it. |
+| `specls.expand` | `auto` | Has rpm expand the macros on hover, which runs the code of the spec: `auto` does it in a container, and with rpmlint. |
 | `specls.bumpRelease` | on | Offers the actions that bump the release. Turn it off for the tools that bump it their way. |
 | `specls.server.path` | | The command that runs the server. By default, the binary of the extension, else `specls` from the `PATH`. |
 | `specls.server.args` | `[]` | Other [options](https://github.com/glehmann/specls#options) of the server, like `["--macro-cache", "/var/tmp/specls"]`. They come after those of the settings above, and win over them. |

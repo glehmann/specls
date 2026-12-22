@@ -48,9 +48,10 @@ LSP, and comes as an extension for VS Code.
 
 > [!WARNING]
 > rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints the specs
-> you type, and all the specs of the workspace when it starts, opened or not. For specs you don't trust, use
-> `--linter rpmcrab` outside a container. In a container, rpm expands the macros whatever the linter: the container
-> has no network, but it can write in the workspace.
+> you type, and all the specs of the workspace when it starts, opened or not. With rpmlint, and in a container, specls
+> also has rpm expand the macros on hover. For specs you don't trust, use `--linter rpmcrab` outside a container:
+> rpm then runs no code of the specs, unless you ask for it with `--expand`. A container has no network, but it can
+> write in the workspace.
 
 ## Getting started
 
@@ -157,7 +158,8 @@ The findings come from three sources:
 ```
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
        [--rpmlint-config PATH]... [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-       [--no-shellcheck] [--no-checks] [--ignore CODE]... [--container IMAGE] [--version]
+       [--no-shellcheck] [--no-checks] [--ignore CODE]... [--expand | --no-expand]
+       [--container IMAGE] [--version]
 ```
 
 | Option | What it does |
@@ -166,6 +168,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
 | `--no-shellcheck` | Checks no scripts with shellcheck. |
 | `--no-checks` | Turns off the checks of specls. The syntax errors and the inactive branches are still shown. |
 | `--ignore CODE` | Drops the findings of `CODE`, whatever their source: specls, the linter or shellcheck. It can be repeated. |
+| `--expand`, `--no-expand` | Has rpm expand the macros on hover and to show the spec as rpm sees it, or not. This runs the code of the spec. By default, specls does it in a container, and with rpmlint. |
 | `--no-bump` | Offers no action that bumps the release, for the tools that bump it their way. |
 | `--container IMAGE` | Runs specls in a container of `IMAGE`. See [In containers](#in-containers). |
 | `--packages FILE` | Reads the packages of the repositories from `FILE`, for completion, hover and `package-not-found`. |

@@ -29,6 +29,10 @@ function options(config: WorkspaceConfiguration): string[] {
   for (const code of config.get<string[]>("ignore", [])) {
     args.push("--ignore", code);
   }
+  const expand = config.get<string>("expand");
+  if (expand === "on" || expand === "off") {
+    args.push(expand === "on" ? "--expand" : "--no-expand");
+  }
   if (!config.get("bumpRelease", true)) {
     args.push("--no-bump");
   }

@@ -34,11 +34,13 @@ Hover shows:
 - rpm's manual (`spec.md`) for the tags, sections, scriptlets, conditionals and `%files` directives;
 - the value of a macro, when the spec's simple macros resolve it, then its definition. The definition comes from the
   spec, its tag, or rpm's macro files, with the file it is in;
-- in a container, what rpm expands a macro to, at its place in the spec. specls runs `rpmspec -P` on the buffer, with
-  the macro echoed before its line. This runs the shell and Lua code of the spec, and gives the values that the simple
-  macros can't, like those of `%{buildroot}` or `%configure`. rpm expands nothing in the branches that the build skips,
-  and the hover says so. Out of a container, the macros of the host may not be those of the distribution of the spec.
-  The hover then advises `--container` instead, when the spec's simple macros don't resolve the macro;
+- what rpm expands a macro to, at its place in the spec. specls runs `rpmspec -P` on the buffer, with the macro echoed
+  before its line. This runs the shell and Lua code of the spec, and gives the values that the simple macros can't,
+  like those of `%{buildroot}` or `%configure`. rpm expands nothing in the branches that the build skips, and the hover
+  says so. specls does it by default in a container, and with rpmlint, which has rpm run the code of the specs already.
+  `--expand` and `--no-expand` choose. Outside a container, the hover says that it shows the expansion of the rpm of
+  this system, which may not be the one of the distribution of the spec. When specls doesn't expand the macros by
+  default, the hover tells how to, if the spec's simple macros don't resolve the macro;
 - the version and summary of a dependency that the workspace doesn't build, or of the package that provides it, like
   `pkgconfig(glib-2.0)`.
 
@@ -98,8 +100,9 @@ Other actions:
   entry says "Update to" the version. specls bumps nothing with `%autorelease`. For the tools that bump the release
   their way, `--no-bump` hides the action.
 - **Show the spec as rpm sees it**: specls writes the output of `rpmspec -P`, with the macros expanded and the
-  conditionals resolved, to a read-only file in `--macro-cache`, and the editor opens it. This needs a container, like
-  the hover of what rpm expands a macro to.
+  conditionals resolved, to a read-only file, and the editor opens it. The file is in `--macro-cache`, or else in
+  `~/.cache/specls` outside a container. Like the hover of what rpm expands a macro to, this needs the expansion of
+  the macros.
 
 ## Highlighting and structure
 

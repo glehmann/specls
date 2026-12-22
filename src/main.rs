@@ -79,7 +79,7 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab|none] [--rpmlint-config PATH]...
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
               [--no-shellcheck] [--no-checks] [--ignore CODE]...
-              [--container IMAGE] [--version]
+              [--expand | --no-expand] [--container IMAGE] [--version]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -91,10 +91,8 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
   --linter rpmlint|rpmcrab|none
                      the linter, rpmlint by default; rpmlint has rpm parse
                      the specs, which runs their shell and Lua code as they
-                     are typed: for specs that are not trusted, use rpmcrab
-                     without --container, which protects the system, but not
-                     the project, which the container can write; with none,
-                     no linter runs
+                     are typed: for specs that are not trusted, use rpmcrab;
+                     with none, no linter runs
   --rpmlint-config PATH
                      an rpmlint configuration file or directory of them,
                      for the linter
@@ -122,6 +120,12 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      inactive branches of the conditionals
   --ignore CODE      don't report the findings of code CODE, whatever their
                      source, like unused-macro or SC2086
+  --expand, --no-expand
+                     have rpm expand the macros, with rpmspec -P, on hover
+                     and to show the spec as rpm sees it, which runs the
+                     shell and Lua code of the spec, or not: by default, in
+                     a container, and with rpmlint, as rpm runs the code of
+                     the specs already
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpmspec, rpm's manual,
@@ -162,8 +166,9 @@ impl Spec {
 type Expansion = Result<Option<String>, String>;
 
 /// The advice to run specls in a container, for rpm's values.
-const ADVICE: &str = "specls shows what rpm expands the macros to when it runs in a container of the \
-                      distribution of the spec: run it with `--container IMAGE`.";
+const ADVICE: &str = "specls shows what rpm expands the macros to with `--expand`, which runs the code \
+                      of the spec, or in a container of the distribution of the spec, with \
+                      `--container IMAGE`.";
 
 fn show_message(typ: lsp_types::MessageType, message: &str) -> Message {
     let params = lsp_types::ShowMessageParams { typ, message: message.into() };
@@ -198,12 +203,18 @@ struct Options {
     container: Option<String>,
     /// The codes of the diagnostics not to report.
     ignore: Vec<String>,
+    /// Whether rpm expands the macros, as given.
+    expand: Option<bool>,
+    /// Whether rpm expands the macros, once the tools are found.
+    expanding: bool,
 }
 
-/// The message naming the tools of `config` not on the `PATH`, if any.
-/// specls doesn't run a missing shellcheck or linter, and reports rpm's
-/// parse warnings itself without the linter.
-fn missing_tools(config: &mut lint::Config) -> Option<String> {
+/// The message naming the tools of `options` not on the `PATH`, if any.
+/// specls doesn't run a missing shellcheck, linter or rpmspec, and reports
+/// rpm's parse warnings itself without the linter. rpm expands the macros by
+/// default in a container, and with rpmlint, as rpm runs the code of the
+/// specs already.
+fn missing_tools(options: &mut Options) -> Option<String> {
     let installed = |name: &str| {
         std::env::var_os("PATH").is_some_and(|path| {
             std::env::split_paths(&path).any(|dir| {
@@ -212,13 +223,20 @@ fn missing_tools(config: &mut lint::Config) -> Option<String> {
             })
         })
     };
+    let config = &mut options.lint;
     let linter = (config.linter != lint::Linter::None).then_some(config.linter.name());
-    let tools = ["rpm", "rpmspec"].into_iter().chain(linter);
-    let missing: Vec<&str> =
+    let tools = ["rpm"].into_iter().chain(linter);
+    let mut missing: Vec<&str> =
         tools.chain(config.shellcheck.then_some("shellcheck")).filter(|t| !installed(t)).collect();
     config.shellcheck &= !missing.contains(&"shellcheck");
     if missing.contains(&config.linter.name()) {
         config.linter = lint::Linter::None;
+    }
+    let linted = config.linter == lint::Linter::Rpmlint;
+    options.expanding = options.expand.unwrap_or(container::inside() || linted);
+    if options.expanding && !installed("rpmspec") {
+        missing.push("rpmspec");
+        options.expanding = false;
     }
     let (last, rest) = missing.split_last()?;
     Some(match rest {
@@ -254,6 +272,8 @@ fn main() -> Result<()> {
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
             "--no-shellcheck" => options.lint.shellcheck = false,
             "--no-checks" => options.lint.checks = false,
+            "--expand" => options.expand = Some(true),
+            "--no-expand" => options.expand = Some(false),
             "--ignore" => options.ignore.push(value()?.to_string_lossy().into_owned()),
             "--container" => options.container = Some(value()?.to_string_lossy().into_owned()),
             // Passed by some clients for the stdio transport, the only one.
@@ -287,7 +307,7 @@ fn main() -> Result<()> {
         serde_json::from_value(connection.initialize(serde_json::to_value(capabilities())?)?)?;
 
     // In one message, as an editor may show only the last one.
-    if let Some(message) = missing_tools(&mut options.lint) {
+    if let Some(message) = missing_tools(&mut options) {
         connection.sender.send(show_message(lsp_types::MessageType::WARNING, &message))?;
     }
     let (jobs, receiver) = mpsc::channel();
@@ -459,6 +479,9 @@ struct Server {
     client: Box<dyn Fn(Message)>,
     /// Whether the editor opens the documents specls asks it to.
     show_document: bool,
+    /// Whether rpm expands the macros, and else whether to advise how.
+    expand: bool,
+    advise: bool,
 }
 
 impl Server {
@@ -491,6 +514,8 @@ impl Server {
             expansions: HashMap::new(),
             client: Box::new(|_| {}),
             show_document: false,
+            expand: options.expanding,
+            advise: options.expand.is_none(),
         })
     }
 
@@ -636,8 +661,8 @@ impl Server {
         // The field, rather than doc(), for the borrow of the expansions.
         let doc = self.docs.get(uri.as_str())?;
         let simple = macros::name_at(doc, position).and_then(|n| hints::value(doc, &n));
-        if !container::inside() {
-            return simple.is_none().then(|| ADVICE.to_string());
+        if !self.expand {
+            return (simple.is_none() && self.advise).then(|| ADVICE.to_string());
         }
         let key = (uri.as_str().to_string(), doc.version, line, text.to_string());
         if self.expansions.len() > 100 {
@@ -647,16 +672,20 @@ impl Server {
             .expansions
             .entry(key)
             .or_insert_with(|| expand::value(doc, text, line).map_err(|e| format!("{e:#}")));
+        // Outside a container, the system may not be the one of the spec.
+        let rpm = if container::inside() { "rpm" } else { "rpm of this system" };
         match value {
             // The hover shows the simple value already.
             Ok(Some(value)) if simple.as_ref() == Some(value) => None,
             Ok(Some(value)) if value.contains('\n') => {
-                Some(format!("rpm expands `{text}` to:\n\n```\n{value}\n```"))
+                Some(format!("{rpm} expands `{text}` to:\n\n```\n{value}\n```"))
             }
-            Ok(Some(value)) if value.is_empty() => Some(format!("rpm expands `{text}` to nothing")),
-            Ok(Some(value)) => Some(format!("rpm expands `{text}` to `{value}`")),
+            Ok(Some(value)) if value.is_empty() => {
+                Some(format!("{rpm} expands `{text}` to nothing"))
+            }
+            Ok(Some(value)) => Some(format!("{rpm} expands `{text}` to `{value}`")),
             Ok(None) => {
-                Some(format!("rpm doesn't expand `{text}` here: the build skips this line"))
+                Some(format!("{rpm} doesn't expand `{text}` here: the build skips this line"))
             }
             Err(e) => {
                 eprintln!("specls: expanding {text}: {e}");
@@ -666,17 +695,21 @@ impl Server {
     }
 
     /// Show the spec `uri` as rpm sees it: specls writes the output of
-    /// `rpmspec -P` under the macro cache, which the editor sees, read-only,
-    /// for the editor to open it.
+    /// `rpmspec -P` under the macro cache, which the editor sees, or under
+    /// the cache of specls outside a container, read-only, for the editor
+    /// to open it.
     fn show_preprocessed(&mut self, uri: &Uri) -> Result<()> {
         let doc = self.doc(uri)?;
-        if !container::inside() {
+        if !self.expand {
             (self.client)(show_message(lsp_types::MessageType::INFO, ADVICE));
             return Ok(());
         }
-        let cache = self.macro_cache.as_ref().ok_or_else(|| {
-            anyhow!("specls needs --macro-cache to share the spec rpm sees with the editor")
-        })?;
+        // Outside a container, the editor sees the files specls writes.
+        let cache = match &self.macro_cache {
+            Some(cache) => cache.clone(),
+            None if !container::inside() => container::cache_dir()?,
+            None => return Err(anyhow!("specls needs --macro-cache to share the spec rpm sees")),
+        };
         let path = links::doc_path(doc).ok_or_else(|| anyhow!("not a file"))?;
         let copy = cache.join("preprocessed").join(path.strip_prefix("/").unwrap_or(&path));
         let text = expand::preprocessed(doc)?;

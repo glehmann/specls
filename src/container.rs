@@ -64,6 +64,14 @@ fi";
 
 /// Whether specls runs in a container, of podman or docker: its macros, its linter and its repositories are
 /// then those of the distribution of the specs.
+/// The cache directory of specls, in `XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_dir() -> Result<PathBuf> {
+    let dir = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")));
+    Ok(dir.context("no cache directory: give --macro-cache")?.join("specls"))
+}
+
 pub fn inside() -> bool {
     ["/run/.containerenv", "/.dockerenv"].iter().any(|p| std::path::Path::new(p).exists())
 }
@@ -100,12 +108,7 @@ pub fn serve(
     // The macro files differ from an image to another, at the same paths, so each image has its
     // own cache.
     if !args.iter().any(|a| a == "--macro-cache") {
-        let cache = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
-            .context("no cache directory: give --macro-cache")?
-            .join("specls")
-            .join(&tag);
+        let cache = cache_dir()?.join(&tag);
         std::fs::create_dir_all(&cache)?;
         args.extend(["--macro-cache".into(), cache.to_string_lossy().into_owned()]);
         mounts.push(cache);

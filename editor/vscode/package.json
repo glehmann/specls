@@ -108,7 +108,7 @@
             "No linter: specls reports rpm's parse warnings itself, with its own checks."
           ],
           "default": "rpmlint",
-          "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, without a container: a container protects the system, but not the workspace, which it can write."
+          "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, and leave `specls.expand` off outside a container."
         },
         "specls.shellcheck": {
           "type": "boolean",
@@ -127,6 +127,21 @@
           },
           "default": [],
           "markdownDescription": "The codes of the findings not to report, whatever their source, like `[\"unused-macro\", \"SC2086\"]`."
+        },
+        "specls.expand": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "enumDescriptions": [
+            "In a container, and with rpmlint, which has rpm run the code of the specs already.",
+            "Always, which runs the code of the specs.",
+            "Never."
+          ],
+          "default": "auto",
+          "markdownDescription": "Have rpm expand the macros, with `rpmspec -P`, on hover and to show the spec as rpm sees it. This runs the shell and Lua code of the spec."
         },
         "specls.container": {
           "type": "string",
