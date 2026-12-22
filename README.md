@@ -77,7 +77,7 @@ editor that speaks LSP, and comes as an extension for VS Code.
 At run time, specls needs `rpm`, for the macro files, and the linter: `rpmlint`, or `rpmcrab` with `--linter rpmcrab`.
 The packages of Fedora and openSUSE recommend `rpmlint`. On Tumbleweed, rpmcrab provides it, in its rpmlint
 compatibility mode. At startup, specls asks the editor to show the tools it runs that it doesn't find: `rpm`, `rpmspec`,
-the linter and shellcheck.
+the linter and shellcheck. It then runs neither a missing linter, as with `--linter none`, nor a missing shellcheck.
 
 ### Configure your editor
 

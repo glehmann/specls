@@ -200,8 +200,9 @@ struct Options {
     ignore: Vec<String>,
 }
 
-/// The message naming the tools of `config` not on the `PATH`, if any. The
-/// scripts are not checked without shellcheck.
+/// The message naming the tools of `config` not on the `PATH`, if any.
+/// specls doesn't run a missing shellcheck or linter, and reports rpm's
+/// parse warnings itself without the linter.
 fn missing_tools(config: &mut lint::Config) -> Option<String> {
     let installed = |name: &str| {
         std::env::var_os("PATH").is_some_and(|path| {
@@ -216,6 +217,9 @@ fn missing_tools(config: &mut lint::Config) -> Option<String> {
     let missing: Vec<&str> =
         tools.chain(config.shellcheck.then_some("shellcheck")).filter(|t| !installed(t)).collect();
     config.shellcheck &= !missing.contains(&"shellcheck");
+    if missing.contains(&config.linter.name()) {
+        config.linter = lint::Linter::None;
+    }
     let (last, rest) = missing.split_last()?;
     Some(match rest {
         [] => format!("specls didn't find {last}: please install it."),
