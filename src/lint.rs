@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
@@ -52,20 +52,36 @@ impl Config {
         Some(self.rpmlintrc_dir.as_ref()?.join(format!("{package}.rpmlintrc")))
     }
 
-    /// The linter's arguments for `spec`. The linter lints a copy of the
-    /// spec, so the rpmlintrc files beside the spec, and the package's, are
-    /// given.
-    fn args(&self, spec: &Path) -> Vec<PathBuf> {
+    /// The linter's arguments, with the filters of `rpmlintrcs`.
+    fn args(&self, rpmlintrcs: &[PathBuf]) -> Vec<PathBuf> {
         let mut args = vec![PathBuf::from("--ignore-unused-rpmlintrc")];
         for file in &self.files {
             args.extend([PathBuf::from("-c"), file.clone()]);
         }
-        let beside = spec.parent().map(rpmlintrc_files).unwrap_or_default();
-        let own = self.package_rpmlintrc(spec).filter(|p| p.is_file());
-        for rc in beside.into_iter().chain(own) {
-            args.extend([PathBuf::from("-r"), rc]);
+        for rc in rpmlintrcs {
+            args.extend([PathBuf::from("-r"), rc.clone()]);
         }
         args
+    }
+
+    /// The rpmlintrc files beside `spec`, then the package's: the linter
+    /// lints a copy of the spec, so they are given.
+    fn rpmlintrcs(&self, spec: &Path) -> Vec<PathBuf> {
+        let mut files = spec.parent().map(rpmlintrc_files).unwrap_or_default();
+        files.extend(self.package_rpmlintrc(spec).filter(|p| p.is_file()));
+        files
+    }
+
+    /// The lines of the rpmlintrc files of `spec` that call `functions`, for
+    /// rpmlint, which loads only the last file it is given before 2.9.
+    fn filters(&self, spec: &Path, functions: &[&str]) -> String {
+        let read = |file| std::fs::read_to_string(file).unwrap_or_default();
+        let texts: Vec<String> = self.rpmlintrcs(spec).into_iter().map(read).collect();
+        let lines = texts.iter().flat_map(|text| text.lines().map(str::trim));
+        lines
+            .filter(|line| functions.iter().any(|f| line.starts_with(f)))
+            .map(|line| format!("{line}\n"))
+            .collect()
     }
 
     /// The linter's explanation of a check (`--explain`), without the
@@ -215,12 +231,13 @@ impl Dependencies {
 /// for [`DEBOUNCE`], and the specs on disk in between, until the job channel
 /// closes, handing each document's diagnostics, and its version, to
 /// `publish`. With `dependencies`, the dependencies no package provides are
-/// reported too.
+/// reported too. `warn` tells the user the first failure of the linter.
 pub fn lint_loop(
     jobs: mpsc::Receiver<Job>,
     config: &Config,
     mut dependencies: Option<Dependencies>,
     publish: impl Fn(Uri, Option<i32>, Vec<Diagnostic>),
+    warn: impl Fn(&str),
 ) {
     // Keyed by the URI's text: `Uri` has interior mutability.
     let mut open: HashMap<String, (Uri, i32, String)> = HashMap::new();
@@ -236,6 +253,7 @@ pub fn lint_loop(
     let mut rpm: Option<Option<crate::sysmacros::Rpm>> = None;
     // Off once shellcheck fails, not to report it on every change.
     let mut shellcheck = config.shellcheck;
+    let mut warned = false;
     // The linter's findings, then specls's own.
     let mut run = |open: &HashMap<String, (Uri, i32, String)>,
                    dependencies: &mut Option<Dependencies>,
@@ -250,6 +268,9 @@ pub fn lint_loop(
             let parsed = config.linter != Linter::None && linted.is_ok();
             let mut diagnostics = linted.unwrap_or_else(|e| {
                 eprintln!("specls: linting {}: {e:#}", uri.as_str());
+                if !std::mem::replace(&mut warned, true) {
+                    warn(&format!("specls can't lint {}: {e:#}", uri.as_str()));
+                }
                 Vec::new()
             });
             let mut changed = false;
@@ -433,7 +454,7 @@ fn rpmcrab(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
     let (dir, copy) = buffer_copy(path, text, "lint")?;
     let output = Command::new("rpmcrab")
         .args(["--format", "json", "--no-time-report"])
-        .args(config.args(path))
+        .args(config.args(&config.rpmlintrcs(path)))
         .arg(&copy)
         .output();
     let _ = std::fs::remove_dir_all(&dir);
@@ -472,11 +493,30 @@ pub fn buffer_copy(path: &Path, text: &str, tag: &str) -> Result<(PathBuf, PathB
     Ok((dir, copy))
 }
 
+/// Whether rpmlint is version 1, as in Mageia or EL9: it has other options
+/// than rpmlint 2, and no TOML configuration.
+static RPMLINT1: LazyLock<bool> = LazyLock::new(|| {
+    Command::new("rpmlint")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.stdout.starts_with(b"rpmlint version 1."))
+});
+
 fn rpmlint(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
     let name = path.file_name().ok_or_else(|| anyhow!("no file name"))?.to_string_lossy();
     let spec_dir = path.parent().ok_or_else(|| anyhow!("no directory"))?;
     let (dir, copy) = buffer_copy(path, text, "lint")?;
-    let output = Command::new("rpmlint").args(config.args(path)).arg(&copy).output();
+    let filters = dir.join("specls-filters");
+    let mut cmd = Command::new("rpmlint");
+    // rpmlint 1 loads nothing of a file calling a function it doesn't know, like setBadness.
+    if *RPMLINT1 {
+        std::fs::write(&filters, config.filters(path, &["addFilter"]))?;
+        cmd.arg("-f").arg(filters);
+    } else {
+        std::fs::write(&filters, config.filters(path, &["addFilter", "setBadness"]))?;
+        cmd.args(config.args(&[filters]));
+    }
+    let output = cmd.arg(&copy).output();
     let _ = std::fs::remove_dir_all(&dir);
     let output = output.context("running rpmlint")?;
     // 64 for errors, 66 for a badness over the threshold.
@@ -486,7 +526,12 @@ fn rpmlint(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
     }
     let stdout = String::from_utf8_lossy(&output.stdout)
         .replace(&*dir.to_string_lossy(), &spec_dir.to_string_lossy());
-    Ok(stdout.lines().filter_map(|line| finding(line.strip_prefix(&*name)?)).collect())
+    // rpmlint 1 gives the path of the spec, and rpmlint 2 its name.
+    let path = path.to_string_lossy();
+    let rest = |line: &str| {
+        line.strip_prefix(&*path).or_else(|| line.strip_prefix(&*name)).and_then(finding)
+    };
+    Ok(stdout.lines().filter_map(rest).collect())
 }
 
 /// A finding of rpmlint's output, after the spec's name:
@@ -603,15 +648,19 @@ mod tests {
             .chain(beside.iter().flatten().cloned())
             .chain(r(&lint.join("foo.rpmlintrc")))
             .collect();
-        assert_eq!(config.args(&spec), expected);
+        assert_eq!(config.args(&config.rpmlintrcs(&spec)), expected);
+        // In one file for rpmlint.
+        std::fs::write(pkg.join("a.rpmlintrc"), "setBadness('x', 0)\n addFilter(\"a\")").unwrap();
+        std::fs::write(lint.join("foo.rpmlintrc"), "# why\naddFilter(\"foo\")\n").unwrap();
+        assert_eq!(config.filters(&spec, &["addFilter"]), "addFilter(\"a\")\naddFilter(\"foo\")\n");
         // Without one, those beside the spec only.
         std::fs::remove_file(lint.join("foo.rpmlintrc")).unwrap();
-        assert_eq!(config.args(&spec)[3..], beside.concat());
+        assert_eq!(config.args(&config.rpmlintrcs(&spec))[3..], beside.concat());
         // Without a directory of rpmlintrc files, those beside the spec, for
         // both linters.
         for linter in [Linter::Rpmlint, Linter::Rpmcrab] {
             let config = Config { linter, ..Default::default() };
-            assert_eq!(config.args(&spec)[1..], beside.concat());
+            assert_eq!(config.args(&config.rpmlintrcs(&spec))[1..], beside.concat());
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

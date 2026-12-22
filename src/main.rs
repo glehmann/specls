@@ -337,13 +337,15 @@ fn main() -> Result<()> {
     });
     let lint_config = Arc::new(std::mem::take(&mut options.lint));
     let (config, lint_publish) = (lint_config.clone(), publish.clone());
+    let lint_sender = connection.sender.clone();
     let repos = Arc::new(Mutex::new(Repos::new(options.packages.clone())));
     // The packages of the host may not be those of the distribution of the specs.
     let dependencies = (options.packages.is_some() || container::inside())
         .then(|| lint::Dependencies::new(repos.clone()));
     let linter = thread::spawn(move || {
-        lint::lint_loop(receiver, &config, dependencies, |uri, version, diagnostics| {
-            lint_publish(uri, version, diagnostics, true)
+        let publish = |uri, version, diagnostics| lint_publish(uri, version, diagnostics, true);
+        lint::lint_loop(receiver, &config, dependencies, publish, |message| {
+            let _ = lint_sender.send(show_message(lsp_types::MessageType::WARNING, message));
         })
     });
     // The specs of the workspace, as on disk, for its diagnostics.

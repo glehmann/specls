@@ -26,6 +26,15 @@ parse the spec, which runs its shell and Lua code, in about 0.2 s.
 The linter loads the rpmlintrc files beside the spec. `--rpmlint-config` and `--rpmlintrc-dir` add the configuration and
 the filters of the project.
 
+Before 2.9, rpmlint loads only one rpmlintrc file, so specls gives it the `addFilter` and `setBadness` lines of all of
+them in one file.
+
+With rpmlint 1, as in Mageia, Amazon Linux or EL9, specls passes only the `addFilter` lines. These filters replace the
+configuration of the user, `~/.config/rpmlint`. rpmlint 1 can't read the files of `--rpmlint-config`, which are for
+rpmlint 2, so specls ignores them.
+
+When the linter fails, specls shows its first error in the editor, and logs the others.
+
 With `--linter none`, no linter runs. At startup, specls tells the editor which of the tools it runs it doesn't find,
 and runs neither a missing linter, as with `--linter none`, nor a missing shellcheck.
 
