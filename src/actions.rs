@@ -18,18 +18,26 @@ use crate::document::Document;
 use crate::links;
 
 /// The actions on `doc`, the findings suppressed in `rpmlintrc` when given,
-/// and the bump of the release with `bump`.
+/// and the bump of the release with `bump`. The unused macros and the
+/// duplicates are removed only when `current`, the findings of the text of
+/// `doc`, has them: the editor moves the findings it holds with the text
+/// changed since, and one could be on a line that is no duplicate anymore.
 pub fn actions(
     doc: &Document,
     diagnostics: &[Diagnostic],
     rpmlintrc: Option<&Path>,
     bump: bool,
+    current: &[Diagnostic],
 ) -> Vec<CodeActionOrCommand> {
+    let found = |d: &Diagnostic| {
+        current.iter().any(|c| (&c.range, &c.code, &c.message) == (&d.range, &d.code, &d.message))
+    };
+    let removed = diagnostics.iter().filter(|d| found(d));
     let mut actions: Vec<CodeActionOrCommand> = diagnostics
         .iter()
         .filter_map(|d| fix(doc, d))
-        .chain(diagnostics.iter().filter_map(|d| remove_unused(doc, d)))
-        .chain(diagnostics.iter().filter_map(|d| remove_duplicate(doc, d)))
+        .chain(removed.clone().filter_map(|d| remove_unused(doc, d)))
+        .chain(removed.filter_map(|d| remove_duplicate(doc, d)))
         .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
@@ -520,6 +528,17 @@ mod tests {
                 ("Remove the duplicate /x/a".to_string(), lines(7, 8)),
             ]
         );
+        // Not with the findings of another version of the text.
+        let titles = |current: &[Diagnostic]| {
+            let actions = actions(&d, &found, None, false, current).into_iter();
+            actions.filter_map(|a| match a {
+                CodeActionOrCommand::CodeAction(a) => Some(a.title),
+                _ => None,
+            })
+        };
+        assert_eq!(titles(&found).filter(|t| t.starts_with("Remove the")).count(), 3);
+        assert_eq!(titles(&found[1..]).filter(|t| t.starts_with("Remove the")).count(), 2);
+        assert_eq!(titles(&[]).filter(|t| t.starts_with("Remove the")).count(), 0);
     }
 
     #[test]

@@ -169,8 +169,21 @@ fn show_message(typ: lsp_types::MessageType, message: &str) -> Message {
     Notification::new(ShowMessage::METHOD.into(), params).into()
 }
 
-/// Publish the diagnostics of a document, of a version, and keep them.
-type Publish = Arc<dyn Fn(Uri, Option<i32>, Vec<Diagnostic>) + Send + Sync>;
+/// The latest diagnostics of a document, and the version of the document the
+/// lint thread found them in, if it was open.
+#[derive(Default)]
+struct Latest {
+    version: Option<i32>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+/// The latest diagnostics of each document, by URI.
+type Diagnostics = Arc<Mutex<HashMap<String, Latest>>>;
+
+/// Publish the diagnostics of a document, of a version, and keep them, as
+/// those the lint thread found in that version when the last argument is
+/// true.
+type Publish = Arc<dyn Fn(Uri, Option<i32>, Vec<Diagnostic>, bool) + Send + Sync>;
 
 #[derive(Default)]
 struct Options {
@@ -274,14 +287,18 @@ fn main() -> Result<()> {
     }
     let (jobs, receiver) = mpsc::channel();
     let sender = connection.sender.clone();
-    let diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>> = Arc::default();
+    let diagnostics: Diagnostics = Arc::default();
     let latest = diagnostics.clone();
     let ignore = std::mem::take(&mut options.ignore);
-    let publish: Publish = Arc::new(move |uri, version, mut diagnostics| {
+    let publish: Publish = Arc::new(move |uri, version, mut diagnostics, linted| {
         diagnostics
             .retain(|d| !matches!(&d.code, Some(NumberOrString::String(c)) if ignore.contains(c)));
         if let Ok(mut latest) = latest.lock() {
-            latest.insert(uri.as_str().to_string(), diagnostics.clone());
+            let latest = latest.entry(uri.as_str().to_string()).or_default();
+            if linted {
+                latest.version = version;
+            }
+            latest.diagnostics = diagnostics.clone();
         }
         let params = PublishDiagnosticsParams { uri, diagnostics, version };
         let notification = Notification::new(PublishDiagnostics::METHOD.to_string(), params);
@@ -295,7 +312,7 @@ fn main() -> Result<()> {
         .then(|| lint::Dependencies::new(repos.clone()));
     let linter = thread::spawn(move || {
         lint::lint_loop(receiver, &config, dependencies, |uri, version, diagnostics| {
-            lint_publish(uri, version, diagnostics)
+            lint_publish(uri, version, diagnostics, true)
         })
     });
     // The specs of the workspace, as on disk, for its diagnostics.
@@ -424,7 +441,7 @@ struct Server {
     repos: Arc<Mutex<Repos>>,
     lint_config: Arc<lint::Config>,
     /// The latest diagnostics of each document, kept by the lint thread.
-    diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
+    diagnostics: Diagnostics,
     /// The linter's explanation of each check, once asked for.
     explanations: HashMap<String, Option<String>>,
     workspace: Workspace,
@@ -445,7 +462,7 @@ impl Server {
         options: Options,
         repos: Arc<Mutex<Repos>>,
         lint_config: Arc<lint::Config>,
-        diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
+        diagnostics: Diagnostics,
         workspace: Workspace,
         publish: Publish,
     ) -> Result<Self> {
@@ -482,7 +499,7 @@ impl Server {
             .map_err(|_| anyhow!("the lint thread panicked"))?
             .get(uri.as_str())
             .into_iter()
-            .flatten()
+            .flat_map(|latest| &latest.diagnostics)
             .filter(|d| d.range.start.line <= position.line && position.line <= d.range.end.line)
             .filter_map(|d| match &d.code {
                 Some(lsp_types::NumberOrString::String(code)) => Some(code.clone()),
@@ -776,10 +793,11 @@ impl Server {
         }
         let job = Job::Lint { uri: doc.uri.clone(), version: doc.version, text: doc.text.clone() };
         self.jobs.send(job)?;
-        // The syntax errors at once, with the linter's latest findings, when they change.
+        // The syntax errors at once, with the linter's latest findings, when they change: as
+        // of this version, as some editors, like Helix, drop the diagnostics of another one.
         let syntax = checks::syntax(doc);
         let latest = self.diagnostics.lock().map_err(|_| anyhow!("the lint thread panicked"))?;
-        let shown = latest.get(doc.uri.as_str());
+        let shown = latest.get(doc.uri.as_str()).map(|latest| &latest.diagnostics);
         let code = |d: &Diagnostic| d.code == Some(NumberOrString::String(checks::SYNTAX.into()));
         let shown_syntax: Vec<&Diagnostic> =
             shown.into_iter().flatten().filter(|d| code(d)).collect();
@@ -789,7 +807,7 @@ impl Server {
             diagnostics.extend(syntax);
             let (uri, version) = (doc.uri.clone(), doc.version);
             drop(latest);
-            (self.publish)(uri, Some(version), diagnostics);
+            (self.publish)(uri, Some(version), diagnostics, false);
         }
         Ok(())
     }
@@ -821,8 +839,21 @@ impl Server {
                 let doc = s.doc(&p.text_document.uri)?;
                 let rpmlintrc =
                     links::doc_path(doc).and_then(|p| s.lint_config.package_rpmlintrc(&p));
-                let found =
-                    actions::actions(doc, &p.context.diagnostics, rpmlintrc.as_deref(), s.bump);
+                let latest =
+                    s.diagnostics.lock().map_err(|_| anyhow!("the lint thread panicked"))?;
+                let current: Vec<Diagnostic> = latest
+                    .get(doc.uri.as_str())
+                    .filter(|latest| latest.version == Some(doc.version))
+                    .map(|latest| latest.diagnostics.clone())
+                    .unwrap_or_default();
+                drop(latest);
+                let found = actions::actions(
+                    doc,
+                    &p.context.diagnostics,
+                    rpmlintrc.as_deref(),
+                    s.bump,
+                    &current,
+                );
                 Ok(Some(found))
             }),
             ExecuteCommand::METHOD => self.respond::<ExecuteCommand>(request, |s, p| {
