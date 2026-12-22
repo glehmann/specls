@@ -18,13 +18,11 @@ The linter checks the spec 300 ms after its last change, and its findings appear
 
 ## The linters
 
-rpmlint loads the rpmlintrc files beside the spec. `--rpmlint-config` and `--rpmlintrc-dir` add the configuration and
-the filters of the project. The two linters work differently:
-
-| Linter | How specls runs it | Time per spec |
-| --- | --- | --- |
-| rpmlint, the default | specls copies the buffer in a directory that links to the other files of the spec's directory, for `%include %{SOURCE1}`. rpm parses the spec, and runs its shell and Lua code. | about 0.2 s |
-| rpmcrab (`--linter rpmcrab`) | rpmcrab reads the buffer on its standard input, and rpm doesn't parse it (`--no-spec-parse`). | about 0.06 s |
+The linter loads the rpmlintrc files beside the spec. `--rpmlint-config` and `--rpmlintrc-dir` add the configuration and
+the filters of the project. rpmlint is the default, and `--linter rpmcrab` lints with rpmcrab, a rewrite of rpmlint.
+specls copies the buffer in a directory that links to the other files of the spec's directory, for
+`%include %{SOURCE1}`, and the linter lints the copy. Both linters have rpm parse the spec, which runs its shell and Lua
+code, in about 0.2 s.
 
 With `--linter none`, no linter runs. At startup, specls tells the editor which of the tools it runs it doesn't find,
 and runs neither a missing linter, as with `--linter none`, nor a missing shellcheck.
@@ -112,8 +110,8 @@ gives the packages.
 
 ## rpm's parse warnings
 
-rpmlint has rpm parse the spec, and reports rpm's warnings as `specfile-warning`. When rpmlint doesn't run, because the
-linter is rpmcrab or none, or rpmlint isn't installed, specls reports these warnings itself. It reads them from the
+The linter has rpm parse the spec, and reports rpm's warnings as `specfile-warning`. When no linter runs, because of
+`--linter none`, or because the linter isn't installed or fails, specls reports these warnings itself. It reads them from the
 spec's text, without running its code:
 
 | Check | What it reports |

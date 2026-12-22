@@ -43,7 +43,7 @@ function options(config: WorkspaceConfiguration): string[] {
   return args;
 }
 
-/** Start the server, in a trusted workspace only: its settings give the command, and rpmlint runs its specs' code. */
+/** Start the server, in a trusted workspace only: its settings give the command, and the linter runs its specs' code. */
 async function start(context: ExtensionContext): Promise<void> {
   if (!workspace.isTrusted) {
     return;

@@ -37,7 +37,7 @@ Hover shows:
 - what rpm expands a macro to, at its place in the spec. specls runs `rpmspec -P` on the buffer, with the macro echoed
   before its line. This runs the shell and Lua code of the spec, and gives the values that the simple macros can't,
   like those of `%{buildroot}` or `%configure`. rpm expands nothing in the branches that the build skips, and the hover
-  says so. specls does it by default in a container, and with rpmlint, which has rpm run the code of the specs already.
+  says so. specls does it by default in a container, and with a linter, which has rpm run the code of the specs already.
   `--expand` and `--no-expand` choose. Outside a container, the hover says that it shows the expansion of the rpm of
   this system, which may not be the one of the distribution of the spec. When specls doesn't expand the macros by
   default, the hover tells how to, if the spec's simple macros don't resolve the macro;

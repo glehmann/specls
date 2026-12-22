@@ -1,7 +1,6 @@
-//! The warnings rpm gives as it parses a spec, which rpmlint reports as
-//! `specfile-warning`, as rpm parses the spec for it. specls finds them on
-//! its own when rpmlint does not run, like with rpmcrab, or when rpmlint is
-//! not installed.
+//! The warnings rpm gives as it parses a spec, which rpmlint and rpmcrab
+//! report as `specfile-warning`, as rpm parses the spec for them. specls
+//! finds them on its own when no linter runs, or when the linter fails.
 
 use std::collections::HashMap;
 use std::ops::Range as Bytes;

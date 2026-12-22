@@ -31,7 +31,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "The server is not started, as rpmlint runs the code of the specs: they are only highlighted."
+      "description": "The server is not started, as the linter runs the code of the specs: they are only highlighted."
     }
   },
   "main": "./dist/extension.js",
@@ -104,11 +104,11 @@
           ],
           "enumDescriptions": [
             "rpm parses the specs, which runs their shell and Lua code as they are typed.",
-            "Fast, and safe on any spec: rpm doesn't parse it.",
+            "A rewrite of rpmlint: rpm parses the specs too.",
             "No linter: specls reports rpm's parse warnings itself, with its own checks."
           ],
           "default": "rpmlint",
-          "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, and leave `specls.expand` off outside a container."
+          "markdownDescription": "The linter. rpmlint and rpmcrab have rpm parse the specs, which runs their code: for specs that are not trusted, use `none` outside a container."
         },
         "specls.shellcheck": {
           "type": "boolean",
@@ -136,7 +136,7 @@
             "off"
           ],
           "enumDescriptions": [
-            "In a container, and with rpmlint, which has rpm run the code of the specs already.",
+            "In a container, and with a linter, which has rpm run the code of the specs already.",
             "Always, which runs the code of the specs.",
             "Never."
           ],

@@ -89,10 +89,11 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      installed, as in containers installed without
                      documentation
   --linter rpmlint|rpmcrab|none
-                     the linter, rpmlint by default; rpmlint has rpm parse
-                     the specs, which runs their shell and Lua code as they
-                     are typed: for specs that are not trusted, use rpmcrab;
-                     with none, no linter runs
+                     the linter, rpmlint by default; rpmlint and rpmcrab
+                     have rpm parse the specs, which runs their shell and
+                     Lua code as they are typed: for specs that are not
+                     trusted, use a container, or none, with which no
+                     linter runs
   --rpmlint-config PATH
                      an rpmlint configuration file or directory of them,
                      for the linter
@@ -124,8 +125,8 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      have rpm expand the macros, with rpmspec -P, on hover
                      and to show the spec as rpm sees it, which runs the
                      shell and Lua code of the spec, or not: by default, in
-                     a container, and with rpmlint, as rpm runs the code of
-                     the specs already
+                     a container, and with a linter, as rpm runs the code of
+                     the specs for it already
   --container IMAGE  run specls in a container of IMAGE, the distribution of
                      the specs, with podman, or else docker: specls builds an
                      image from it, with the linter, rpmspec, rpm's manual,
@@ -212,8 +213,8 @@ struct Options {
 /// The message naming the tools of `options` not on the `PATH`, if any.
 /// specls doesn't run a missing shellcheck, linter or rpmspec, and reports
 /// rpm's parse warnings itself without the linter. rpm expands the macros by
-/// default in a container, and with rpmlint, as rpm runs the code of the
-/// specs already.
+/// default in a container, and with a linter, as rpm runs the code of the
+/// specs for it already.
 fn missing_tools(options: &mut Options) -> Option<String> {
     let installed = |name: &str| {
         std::env::var_os("PATH").is_some_and(|path| {
@@ -232,7 +233,7 @@ fn missing_tools(options: &mut Options) -> Option<String> {
     if missing.contains(&config.linter.name()) {
         config.linter = lint::Linter::None;
     }
-    let linted = config.linter == lint::Linter::Rpmlint;
+    let linted = config.linter != lint::Linter::None;
     options.expanding = options.expand.unwrap_or(container::inside() || linted);
     if options.expanding && !installed("rpmspec") {
         missing.push("rpmspec");

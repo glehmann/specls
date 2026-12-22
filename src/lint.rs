@@ -1,9 +1,8 @@
 //! Linting with rpmlint, or rpmcrab, on a background thread.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -53,20 +52,18 @@ impl Config {
         Some(self.rpmlintrc_dir.as_ref()?.join(format!("{package}.rpmlintrc")))
     }
 
-    /// The linter's arguments for `spec`: with a package rpmlintrc, or
-    /// rpmlint, which lints a copy of the spec, all the rpmlintrc files are
-    /// given, as `-r` stops the linter looking beside the spec.
+    /// The linter's arguments for `spec`. The linter lints a copy of the
+    /// spec, so the rpmlintrc files beside the spec, and the package's, are
+    /// given.
     fn args(&self, spec: &Path) -> Vec<PathBuf> {
         let mut args = vec![PathBuf::from("--ignore-unused-rpmlintrc")];
         for file in &self.files {
             args.extend([PathBuf::from("-c"), file.clone()]);
         }
-        let own = self.package_rpmlintrc(spec);
-        if own.is_some() || self.linter == Linter::Rpmlint {
-            let beside = spec.parent().map(rpmlintrc_files).unwrap_or_default();
-            for rc in beside.into_iter().chain(own.filter(|p| p.is_file())) {
-                args.extend([PathBuf::from("-r"), rc]);
-            }
+        let beside = spec.parent().map(rpmlintrc_files).unwrap_or_default();
+        let own = self.package_rpmlintrc(spec).filter(|p| p.is_file());
+        for rc in beside.into_iter().chain(own) {
+            args.extend([PathBuf::from("-r"), rc]);
         }
         args
     }
@@ -97,7 +94,7 @@ pub enum Linter {
     /// typed: on trusted specs, or in a container.
     #[default]
     Rpmlint,
-    /// Fast, and safe on any spec: rpm does not parse it.
+    /// A rewrite of rpmlint: rpm parses the spec too.
     Rpmcrab,
     /// No linter: specls reports rpm's parse warnings itself.
     None,
@@ -113,8 +110,8 @@ impl Linter {
     }
 }
 
-/// The rpmlintrc files rpmcrab loads from `dir`: `*.rpmlintrc`, then
-/// `*-rpmlintrc`, each sorted.
+/// The rpmlintrc files of `dir`, in the order rpmcrab loads them:
+/// `*.rpmlintrc`, then `*-rpmlintrc`, each sorted.
 pub fn rpmlintrc_files(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())).collect())
@@ -248,8 +245,8 @@ pub fn lint_loop(
         // A bug of a check, on one spec, leaves the others checked.
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let linted = lint(uri, text, config);
-            // rpmlint has rpm parse the spec, and reports rpm's warnings.
-            let parsed = config.linter == Linter::Rpmlint && linted.is_ok();
+            // The linter has rpm parse the spec, and reports rpm's warnings.
+            let parsed = config.linter != Linter::None && linted.is_ok();
             let mut diagnostics = linted.unwrap_or_else(|e| {
                 eprintln!("specls: linting {}: {e:#}", uri.as_str());
                 Vec::new()
@@ -429,29 +426,26 @@ fn lint(uri: &Uri, text: &str, config: &Config) -> Result<Vec<Diagnostic>> {
     Ok(findings.into_iter().map(|finding| diagnostic(finding, &lines, source)).collect())
 }
 
-/// rpmcrab's findings, from the spec on its stdin, not parsed by rpm
-/// (`--no-spec-parse`), which would run the shell and Lua code of a
-/// half-typed buffer.
+/// rpmcrab's findings, from a copy of the spec, as it reads no stdin, like
+/// rpmlint's. rpm parses the copy, which runs its shell and Lua code.
 fn rpmcrab(path: &Path, text: &str, config: &Config) -> Result<Vec<Finding>> {
-    let mut child = Command::new("rpmcrab")
-        .args(["--format", "json", "--no-spec-parse"])
+    let (dir, copy) = buffer_copy(path, text, "lint")?;
+    let output = Command::new("rpmcrab")
+        .args(["--format", "json", "--no-time-report"])
         .args(config.args(path))
-        .arg("--stdin-filename")
-        .arg(path)
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("running rpmcrab")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(text.as_bytes()).context("writing the spec to rpmcrab")?;
-    }
-    let output = child.wait_with_output().context("waiting for rpmcrab")?;
+        .arg(&copy)
+        .output();
+    let _ = std::fs::remove_dir_all(&dir);
+    let output = output.context("running rpmcrab")?;
     let report: Report = serde_json::from_slice(&output.stdout).with_context(|| {
         format!("reading rpmcrab's report: {}", String::from_utf8_lossy(&output.stderr).trim())
     })?;
-    Ok(report.findings)
+    let spec_dir = path.parent().ok_or_else(|| anyhow!("no directory"))?.to_string_lossy();
+    let mut findings = report.findings;
+    for detail in findings.iter_mut().flat_map(|f| f.details.iter_mut()) {
+        *detail = detail.replace(&*dir.to_string_lossy(), &spec_dir);
+    }
+    Ok(findings)
 }
 
 /// rpmlint's findings, from a copy of the spec, as it reads no stdin, in a
@@ -596,7 +590,7 @@ mod tests {
             std::fs::write(file, "").unwrap();
         }
         let spec = pkg.join("foo.spec");
-        let mut config = Config {
+        let config = Config {
             files: vec!["/c".into()],
             rpmlintrc_dir: Some(lint.clone()),
             ..Default::default()
@@ -612,10 +606,12 @@ mod tests {
         // Without one, those beside the spec only.
         std::fs::remove_file(lint.join("foo.rpmlintrc")).unwrap();
         assert_eq!(config.args(&spec)[3..], beside.concat());
-        // rpmcrab finds them on its own, rpmlint lints a copy elsewhere.
-        assert_eq!(Config::default().args(&spec)[1..], beside.concat());
-        config = Config { linter: Linter::Rpmcrab, ..Default::default() };
-        assert_eq!(config.args(&spec).len(), 1);
+        // Without a directory of rpmlintrc files, those beside the spec, for
+        // both linters.
+        for linter in [Linter::Rpmlint, Linter::Rpmcrab] {
+            let config = Config { linter, ..Default::default() };
+            assert_eq!(config.args(&spec)[1..], beside.concat());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -45,11 +45,10 @@ doesn't protect the workspace.
 
 The container can write in the directories it mounts: specls writes the filters of the suppressed findings beside the
 specs, or in `--rpmlintrc-dir`, and the macro files in `--macro-cache`. The code of a spec that rpm runs can therefore
-change the files of the workspace, like the other specs, or those of the options. It runs as rpmlint parses the spec,
-and, whatever the linter, as `rpmspec -P` shows what rpm expands a macro to, unless `--no-expand` turns the expansion
-off. The container is meant to reproduce the system of a distribution, and to protect the host from the specs, not
-the project. For specs you don't trust, use rpmcrab outside a container, where rpm doesn't run their code unless you
-give `--expand`.
+change the files of the workspace, like the other specs, or those of the options. It runs as the linter has rpm parse the
+spec, and as `rpmspec -P` shows what rpm expands a macro to, unless `--no-expand` turns the expansion off. The
+container is meant to reproduce the system of a distribution, and to protect the host from the specs, not the
+project. Outside a container, `--linter none` runs no code of the specs, unless you give `--expand`.
 
 ## Limits
 
