@@ -21,8 +21,9 @@ repositories, for the completion of the package names and `package-not-found`. I
 their macro files matter.
 
 This takes about a minute. specls answers the editor at once, so the editor doesn't give up, and serves the specs once
-the image is ready. Run in a terminal, the command only builds the image. specls builds the image again when `IMAGE`
-changes, like after a `podman pull`, and then removes the previous one.
+the image is ready. Meanwhile, the editors that support it, like Helix and VS Code, show that specls is building the
+image. Run in a terminal, the command only builds the image. specls builds the image again when `IMAGE` changes, like
+after a `podman pull`, and then removes the previous one.
 
 When the distribution has no ShellCheck, or one too old, like XCP-ng 8.3, specls downloads the static binary of a
 shellcheck release from GitHub, on x86_64 and aarch64, and checks its checksum. `--no-shellcheck` installs none.

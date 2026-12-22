@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
-use lsp_server::{Message, Response};
+use lsp_server::{Message, Notification, Request, Response};
+use serde_json::{Value, json};
 
 /// Installs what the image lacks, with the package manager it has, and fills its cache. `$need`
 /// lists the packages to install, when the image lacks them: the linter, ShellCheck but with
@@ -95,7 +96,10 @@ pub fn serve(
         .find(|e| Command::new(e).arg("--version").output().is_ok_and(|o| o.status.success()))
         .context("--container needs podman or docker")?;
     if std::io::stdin().is_terminal() {
-        eprintln!("specls: {} is ready", derived_image(engine, image, rpmlint, shellcheck)?);
+        eprintln!(
+            "specls: {} is ready",
+            derived_image(engine, image, rpmlint, shellcheck, || Ok(()))?
+        );
         return Ok(());
     }
     // The specls of the container is this one, with the same capabilities.
@@ -103,10 +107,30 @@ pub fn serve(
     let Some(Message::Request(initialize)) = Message::read(&mut input)? else {
         bail!("the editor did not start with initialize");
     };
-    let capabilities = serde_json::json!({ "capabilities": crate::capabilities() });
+    let capabilities = json!({ "capabilities": crate::capabilities() });
     Message::Response(Response::new_ok(initialize.id.clone(), capabilities))
         .write(&mut std::io::stdout())?;
-    let tag = derived_image(engine, image, rpmlint, shellcheck)?;
+    // The editor takes requests only once it has sent `initialized`, for the container's specls.
+    let initialized = Message::read(&mut input)?.context("the editor left after initialize")?;
+    let supported = initialize.params.pointer("/capabilities/window/workDoneProgress")
+        == Some(&Value::Bool(true));
+    let mut shown = false;
+    let tag = derived_image(engine, image, rpmlint, shellcheck, || {
+        if !supported || shown {
+            return Ok(());
+        }
+        shown = true;
+        // The container's specls ignores the answer.
+        let method = "window/workDoneProgress/create".into();
+        let create = Request::new(PROGRESS.to_string().into(), method, json!({"token": PROGRESS}));
+        Message::Request(create).write(&mut std::io::stdout())?;
+        progress(json!({"kind": "begin", "title": format!("Building the image for {image}")}))
+    });
+    // Also when the build fails, for the editor not to show it forever.
+    if shown {
+        progress(json!({"kind": "end"}))?;
+    }
+    let tag = tag?;
     // The macro files differ from an image to another, at the same paths, so each image has its
     // own cache.
     if !args.iter().any(|a| a == "--macro-cache") {
@@ -143,6 +167,7 @@ pub fn serve(
     };
     // Its answer to initialize, already given, is dropped.
     Message::Request(initialize).write(&mut to)?;
+    initialized.write(&mut to)?;
     let mut from = BufReader::new(from);
     Message::read(&mut from)?;
     std::thread::spawn(move || std::io::copy(&mut input, &mut to));
@@ -154,9 +179,26 @@ pub fn serve(
     std::process::exit(child.wait()?.code().unwrap_or(1));
 }
 
+/// The token of the progress of the build, and the id of the request creating it.
+const PROGRESS: &str = "specls-image";
+
+/// Tells the editor the progress of the build.
+fn progress(value: Value) -> Result<()> {
+    let params = json!({"token": PROGRESS, "value": value});
+    Message::Notification(Notification::new("$/progress".into(), params))
+        .write(&mut std::io::stdout())?;
+    Ok(())
+}
+
 /// The image derived from `image`, built when it is not, named after the hash of the identifier
-/// of `image` and of its setup.
-fn derived_image(engine: &str, image: &str, rpmlint: bool, shellcheck: bool) -> Result<String> {
+/// of `image` and of its setup. `on_build` is called before pulling `image` and before building.
+fn derived_image(
+    engine: &str,
+    image: &str,
+    rpmlint: bool,
+    shellcheck: bool,
+    mut on_build: impl FnMut() -> Result<()>,
+) -> Result<String> {
     let inspect = |image: &str| {
         let output = Command::new(engine)
             .args(["image", "inspect", "--format", "{{.Id}}", image])
@@ -168,6 +210,7 @@ fn derived_image(engine: &str, image: &str, rpmlint: bool, shellcheck: bool) -> 
     let id = match inspect(image) {
         Some(id) => id,
         None => {
+            on_build()?;
             run(Command::new(engine).args(["pull", image]))?;
             inspect(image).context(format!("no image {image}"))?
         }
@@ -192,6 +235,7 @@ fn derived_image(engine: &str, image: &str, rpmlint: bool, shellcheck: bool) -> 
     (&id, &containerfile).hash(&mut hasher);
     let tag = format!("specls-{:016x}", hasher.finish());
     if inspect(&tag).is_none() {
+        on_build()?;
         eprintln!("specls: building {tag} from {image}");
         let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
