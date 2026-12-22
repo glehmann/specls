@@ -17,8 +17,8 @@ At its first run, specls builds an image from `IMAGE`, with the package manager 
 installs rpmlint, ShellCheck, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the
 repositories, for the completion of the package names and `package-not-found`. It also installs the packages named
 `*-rpm-macros` or `*-srpm-macros`, like `python3-rpm-macros`, for the macros of the build dependencies, like
-`%py3_build`. specls installs them without their dependencies, which may be whole toolchains, like golang or R: only
-their macro files matter.
+`%py3_build`, but not `flatpak-rpm-macros`, which changes `%dist`. specls installs them without their dependencies,
+which may be whole toolchains, like golang or R: only their macro files matter.
 
 This takes about a minute. specls answers the editor at once, so the editor doesn't give up, and serves the specs once
 the image is ready. Meanwhile, the editors that support it, like Helix and VS Code, show that specls is building the

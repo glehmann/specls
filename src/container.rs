@@ -26,6 +26,9 @@ use serde_json::{Value, json};
 /// build dependencies, like `%py3_build`. Their own dependencies may be whole toolchains, like
 /// golang or R, so they are downloaded, then installed without them: only their macro files
 /// matter. One that conflicts with the packages installed is left out.
+/// flatpak-rpm-macros is left out too: it is for the builds of Flatpaks, and changes `%dist`. The
+/// source packages of the same names, in the repositories that openEuler enables, are not
+/// macros, and dnf downloads nothing when it doesn't find one of the packages.
 /// zypper stores them in the directories of their repository, whose depth depends on the
 /// distribution: openSUSE Leap has one more level than Tumbleweed.
 ///
@@ -53,7 +56,8 @@ if command -v dnf >/dev/null; then for p in $need; do dnf -y install $p || true;
   && { test -e /usr/share/doc/rpm/spec.md || dnf -y --setopt=tsflags= reinstall rpm || true; } \
   && { dnf download --help >/dev/null 2>&1 || dnf -y install 'dnf-command(download)' || true; } \
   && { dnf download --destdir $m \
-    $(dnf repoquery -q --latest-limit=1 --qf '%{name} ' '*-rpm-macros' '*-srpm-macros') || true; } \
+    $(dnf repoquery -q -x flatpak-rpm-macros --arch noarch,$(uname -m) --latest-limit=1 --qf '%{name} ' \
+      '*-rpm-macros' '*-srpm-macros') || true; } \
   && macros && dnf makecache; \
 elif command -v yum >/dev/null; then for p in $need; do yum -y install $p || true; done \
   && { yumdownloader --destdir $m $(repoquery -qa --qf '%{name}' '*-rpm-macros' '*-srpm-macros') \
