@@ -98,6 +98,25 @@ jobs:
         npm ci
         xvfb-run -a npm test
 
+  # specls in the containers of the distributions. It is not in ci-ok, as a mirror
+  # that is down would keep the updates of the dependencies from being merged.
+  distros:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - run: rustup install stable --target x86_64-unknown-linux-musl
+    - run: |
+        # As in the test job.
+        sudo apt-get update || true
+        sudo apt-get install -y musl-tools
+    - run: cargo build --target x86_64-unknown-linux-musl
+      env:
+        CC_x86_64_unknown_linux_musl: musl-gcc
+    - run: tests/distros.py --jobs 4
+
   ci-ok:
     if: always()
     needs:

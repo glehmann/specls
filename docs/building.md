@@ -19,6 +19,19 @@ CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unkn
 `cargo test` runs the unit tests, and `tests/lsp.rs`, which runs the server through the protocol. The VS Code extension
 has its own tests, in `editor/vscode`: `npm test` runs them in VS Code.
 
+`tests/distros.py` checks that specls works in a container of each distribution it supports: rpmlint, ShellCheck, the
+expansion of the macros, `%dist`, the packages of macros and those of the repositories. It needs podman, the network and
+the static binary, and takes about a minute by distribution. It keeps the images in a temporary storage, so it doesn't
+touch yours:
+
+```sh
+CC_x86_64_unknown_linux_musl=musl-gcc cargo build --target x86_64-unknown-linux-musl
+tests/distros.py            # all the distributions
+tests/distros.py leap mageia
+```
+
+The CI runs it on every push, and every day, as the distributions change too.
+
 ## Packages
 
 `dist/specls.spec` builds the RPM package of Fedora and openSUSE, without network. It takes the sources of a release
