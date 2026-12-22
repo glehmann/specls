@@ -47,14 +47,14 @@ comes as an extension for VS Code.
   and its repositories.
 
 > [!WARNING]
-> By default, specls lints the specs with rpmlint and expands their macros on hover only in a container.
+> By default, specls runs rpmlint and expands macros on hover only when running in a container.
 >
-> rpm runs the shell and Lua code of a spec as it parses it, for the linters, rpmlint and rpmcrab, and to expand its
-> macros. specls lints the specs you type, and all the specs of the workspace when it starts, opened or not. A container
-> keeps that code away from your system: it has no network, but it can write in the workspace.
+> Both linters, rpmlint and rpmcrab, rely on RPM to parse specs. Parsing a spec, whether to lint it or expand its
+> macros, runs its shell and Lua code. specls lints specs as you type and scans the entire workspace at startup,
+> including specs you haven't opened. The container has no network access but can modify files in your workspace.
 >
-> To accept the risk outside a container, for the specs you trust, choose a linter with `--linter rpmlint` or
-> `--linter rpmcrab`: specls then expands the macros too. `--expand` alone expands them without a linter.
+> If you trust your specs, you can enable linting outside a container with `--linter rpmlint` or `--linter rpmcrab`.
+> Both options also enable macro expansion on hover. Use `--expand` alone to enable macro expansion without linting.
 
 ## Getting started
 
