@@ -1,33 +1,30 @@
 # specls for VS Code
 
-Edit RPM spec files with completion, diagnostics as you type, macro values and quick fixes. Find the missing patches
-before you build, jump from a dependency to the spec that builds it, or bump the release with its changelog entry in
-one action.
+specls checks RPM spec files as you type in VS Code. Spot a missing patch before you build, jump from a dependency
+to the spec that provides it, or bump the release and add a changelog entry in one action.
 
 ## Features
 
-- **Diagnostics as you type**, from [rpmlint](https://github.com/rpm-software-management/rpmlint) or
-  [rpmcrab](https://github.com/plusky/rpmcrab), [shellcheck](https://www.shellcheck.net/) on the scripts, and the
-  checks of specls: undefined and unused macros, patches that are missing, not declared or not applied, duplicate
-  dependencies and files.
-- **Completion** of tags, sections, macros, architectures, package names, and the options of macros like
-  `%autosetup -p1`, with their signature as you type.
-- **Macro values** as inlay hints, and their definitions on hover, even in rpm's macro files.
-- **Navigation**: go to definition, references and rename for macros, subpackages and packages, across the specs of the
-  workspace.
-- **Patches on hover**: their subject, author, and the lines they change in each file.
-- **Quick fixes** for common findings, and actions that declare patch files, remove duplicates and unused macros, add a
-  changelog entry or bump the release.
-- **Inactive code**: the branches of the conditionals that the build skips are faded.
-- **Containers**: work on the specs of another distribution, with its macros, its linter and its repositories.
+- **Catch mistakes without saving.** specls flags undefined macros, unapplied patches, duplicate dependencies and
+  repeated `%files` entries. You can also use [rpmlint](https://github.com/rpm-software-management/rpmlint) or
+  [rpmcrab](https://github.com/plusky/rpmcrab) for specs and [ShellCheck](https://www.shellcheck.net/) for scripts.
+- **Complete your spec.** Get suggestions for tags, sections, macros, architectures and package names. Type
+  `%autosetup -` to see the available options and get help as you enter arguments.
+- **Trace a macro.** See its value inline, hover for its definition or press `F12` to open the file that defines it.
+- **Inspect a patch.** Hover over a `Patch` tag to see the subject, author and a summary of changes by file.
+- **Follow dependencies.** Press `Shift+F12` on a package name to find the specs that depend on it.
+- **Rename a subpackage.** Update its sections and dependencies throughout the spec in one edit.
+- **Apply quick fixes.** Declare patches, remove duplicates and delete unused macros.
+- **See what the build skips.** specls fades inactive `%if` branches. Hover over one to find out why.
+- **Target another distribution.** Use its macros, linter and repositories [in a container](#working-with-another-distribution).
 
 ## Getting started
 
-The extension includes the specls server for Linux, on x86_64 and arm64. On macOS and Windows, open the specs of a
-Linux machine, a container or WSL with VS Code's remote development: the extension runs there.
+The extension includes the Linux server for x86_64 and arm64. On macOS or Windows, use VS Code Remote Development
+to open a Linux workspace over SSH, in a dev container or in WSL.
 
-Install the tools that specls runs where the extension runs, which is the remote machine or container in remote
-development. On Fedora:
+Install the tools where the extension runs. For a remote workspace, that means the SSH host, dev container or WSL
+distribution. On Fedora:
 
 ```sh
 sudo dnf install rpm-build rpmlint ShellCheck
@@ -39,61 +36,60 @@ On openSUSE:
 sudo zypper install rpm-build rpmlint ShellCheck
 ```
 
-rpm-build provides `rpmspec`, and the system has `rpm` already. specls lints with rpmlint by default in a container.
-Outside one, it runs no linter, unless you choose one with `specls.linter`. When a tool is missing, specls says so at
-startup, and does without it.
+specls reads system macros with `rpm` and uses `rpmspec` from `rpm-build` for macro expansion. If a tool is missing,
+specls tells you at startup and continues without it. The built-in checks work without an external linter.
 
-The server starts only once you trust the workspace. Until then, in Restricted Mode, the extension only highlights the
-specs.
+The server starts only after you trust the workspace. In Restricted Mode, the extension provides syntax highlighting
+only.
 
-> **Warning**: by default, specls lints the specs with rpmlint, and has rpm expand their macros on hover, only in a
-> container.
+> **Warning:** By default, specls runs rpmlint and expands macros on hover only when running in a container.
 >
-> rpm runs the shell and Lua code of a spec as it parses it, for the linters, rpmlint and rpmcrab, and to expand its
-> macros. specls lints the specs you open, and all the specs of the workspace when it starts. A container keeps that
-> code away from your system, but it can write in the workspace.
+> Both rpmlint and rpmcrab use RPM to parse specs. Parsing a spec, whether to lint it or expand its macros, runs its
+> shell and Lua code. specls checks specs as you type and scans the workspace at startup, including specs you haven't
+> opened. Code running in a container can still modify your workspace.
 >
-> To accept the risk outside a container, for the specs you trust, set `specls.linter` to `rpmlint` or `rpmcrab`:
-> specls then expands the macros too. `specls.expand` set to `on` alone expands them without a linter.
+> If you trust your specs, set `specls.linter` to `rpmlint` or `rpmcrab` to enable linting outside a container.
+> Both choices also enable macro expansion on hover. To enable expansion alone, set `specls.expand` to `on`.
 
-Open a `.spec` file to try it: hover over `%{version}` to see its value, or type `%{` to see the macros.
+Open a `.spec` file and type `%{` to see the available macros. Hover over `%{version}` to see the value of the
+`Version` tag. specls can read simple values like this without running RPM on the spec.
 
 ## Using specls
 
-| To… | Use | Default shortcut |
+| To… | VS Code command | Linux shortcut |
 | --- | --- | --- |
 | Complete a tag, macro or package name | Trigger Suggest | `Ctrl+Space` |
-| See a macro's value, a patch, or rpm's manual | Show or Focus Hover | `Ctrl+K Ctrl+I` |
-| Go to a macro's definition, or to the spec that builds a dependency | Go to Definition | `F12` |
-| Find the uses of a macro, or the specs that depend on a package | Go to References | `Shift+F12` |
-| Rename a macro or a subpackage | Rename Symbol | `F2` |
-| Fix or suppress a finding, remove a duplicate, declare patch files | Quick Fix… | `Ctrl+.` |
-| Bump the release, or update to a new version | Refactor… | `Ctrl+Shift+R` |
-| Add a changelog entry, or show the spec as rpm sees it | Source Action…, in the editor's context menu | |
-| See the findings of all the specs of the workspace | Problems view | `Ctrl+Shift+M` |
+| See a macro value, patch summary or RPM help | Show or Focus Hover | `Ctrl+K Ctrl+I` |
+| Jump to a macro definition or the spec that provides a dependency | Go to Definition | `F12` |
+| Find uses of a macro or specs that depend on a package | Go to References | `Shift+F12` |
+| Rename a macro or subpackage | Rename Symbol | `F2` |
+| Fix or suppress a warning, remove a duplicate or declare patches | Quick Fix… | `Ctrl+.` |
+| Bump the release or update to a new version | Refactor… | `Ctrl+Shift+R` |
+| Add a changelog entry or show the spec as RPM sees it | Right-click in the editor and select Source Action… | |
+| See diagnostics across the workspace | Problems view | `Ctrl+Shift+M` |
 | Find a section, macro or package in the workspace | Go to Symbol in Workspace | `Ctrl+T` |
-| Expand the selection along the syntax of the spec | Expand Selection | `Shift+Alt+Right` |
+| Extend a selection from a name to its tag, then to its section | Expand Selection | `Shift+Alt+Right` |
 
-The shortcuts are those of VS Code on Linux. The command **specls: Restart the server** starts the server again. It
-also restarts when a setting of specls changes.
+The server restarts automatically when you change a specls setting. To restart it manually, run
+**specls: Restart the server** from the Command Palette.
 
 ## Settings
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `specls.linter` | `auto` | The linter: `rpmlint`, `rpmcrab`, a rewrite of rpmlint, or `none`. Both linters run the code of the specs. `auto` is rpmlint in a container, and none outside one. |
-| `specls.shellcheck` | on | Checks the scripts with shellcheck, when it is installed. |
-| `specls.checks` | on | Reports the findings of the checks of specls. The syntax errors and the inactive branches are shown either way. |
-| `specls.ignore` | `[]` | The codes of the findings not to report, whatever their source, like `unused-macro` or `SC2086`. |
-| `specls.container` | | The image of a distribution, to run the server in a container of it. |
-| `specls.expand` | `auto` | Has rpm expand the macros on hover, which runs the code of the spec: `auto` does it in a container, and with a linter. |
-| `specls.bumpRelease` | on | Offers the actions that bump the release. Turn it off for the tools that bump it their way. |
-| `specls.server.path` | | The command that runs the server. By default, the binary of the extension, else `specls` from the `PATH`. |
-| `specls.server.args` | `[]` | Other [options](https://github.com/glehmann/specls#options) of the server, like `["--macro-cache", "/var/tmp/specls"]`. They come after those of the settings above, and win over them. |
-| `specls.trace.server` | `off` | Logs the messages with the server in the specls output. |
+| `specls.linter` | `auto` | Choose `rpmlint`, `rpmcrab` or `none`. `auto` uses rpmlint in a container and no linter elsewhere. |
+| `specls.shellcheck` | `true` | Check shell scripts with ShellCheck when installed. |
+| `specls.checks` | `true` | Run built-in checks. Syntax errors and inactive branches stay visible even when this is off. |
+| `specls.ignore` | `[]` | Hide diagnostics by code, regardless of source. |
+| `specls.container` | `""` | Run the server in a container based on this image. |
+| `specls.expand` | `auto` | Set RPM expansion to `on` or `off`. `auto` enables it in a container or when rpmlint or rpmcrab runs. |
+| `specls.bumpRelease` | `true` | Offer release bump actions. Turn this off if another tool manages releases. |
+| `specls.server.path` | `""` | Override the server command. The extension tries its bundled binary first, then `specls` on `PATH`. |
+| `specls.server.args` | `[]` | Pass extra [server options](https://github.com/glehmann/specls#options) after the options set above. |
+| `specls.trace.server` | `off` | Choose `messages` or `verbose` to trace server communication in the specls output channel. |
 
-The settings of a workspace, in its `.vscode/settings.json`, apply to one project. For example, to lint the trusted specs of
-a project with rpmlint, and drop two findings:
+Use `.vscode/settings.json` to configure a single workspace. For example, in a trusted project, you can enable
+rpmlint and hide two diagnostics, one from specls and one from ShellCheck:
 
 ```json
 {
@@ -104,8 +100,8 @@ a project with rpmlint, and drop two findings:
 
 ## Working with another distribution
 
-To work on the specs of another distribution, run the server in a container of it, with podman or docker. In the
-project's `.vscode/settings.json`:
+With Podman or Docker installed, you can run specls in your target distribution. To use Fedora 45, add this to
+`.vscode/settings.json`:
 
 ```json
 {
@@ -113,16 +109,15 @@ project's `.vscode/settings.json`:
 }
 ```
 
-At the first start, specls builds an image from it, with rpmlint, ShellCheck, rpm's manual, the packages of macros and
-the cache of its repositories. This takes about a minute. The macros, the linter and the package names are then those
-of that distribution, the hover shows what rpm expands a macro to, and specls reports the dependencies that no package
-of its repositories provides. The container has no network, but it can write in the workspace.
+The first run takes about a minute. specls builds a reusable image with Fedora's RPM macros, manual, linters and
+repository cache. You can then hover over a macro to see how Fedora expands it and check whether your workspace or
+Fedora's repositories provide each dependency.
+
+The container runs without network access but can modify files in your workspace.
 
 ## Further documentation
 
-- [Diagnostics](https://github.com/glehmann/specls/blob/main/docs/diagnostics.md): the checks, and when each one stays
-  silent.
-- [Features](https://github.com/glehmann/specls/blob/main/docs/features.md): completion, hover, navigation and code
-  actions, in detail.
-- [Containers](https://github.com/glehmann/specls/blob/main/docs/containers.md): the image, the mounts, and the limits.
-- [specls](https://github.com/glehmann/specls): the server, and its use in other editors.
+- [Diagnostics](https://github.com/glehmann/specls/blob/main/docs/diagnostics.md): diagnostic codes, exceptions and quick fixes.
+- [Features](https://github.com/glehmann/specls/blob/main/docs/features.md): completion, hover, navigation and code actions.
+- [Containers](https://github.com/glehmann/specls/blob/main/docs/containers.md): image setup, file access and limits.
+- [specls](https://github.com/glehmann/specls): server options and setup for other editors.
