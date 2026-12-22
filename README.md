@@ -129,6 +129,17 @@ To edit a spec for another distribution, start specls with that distribution's i
 specls --container registry.fedoraproject.org/fedora:45
 ```
 
+Use the image of the distribution you target:
+
+| Distribution | Image |
+| --- | --- |
+| Fedora 45 | `registry.fedoraproject.org/fedora:45` |
+| openSUSE Tumbleweed | `registry.opensuse.org/opensuse/tumbleweed:latest` |
+| openSUSE Leap 16.1 | `registry.opensuse.org/opensuse/leap:16.1` |
+| XCP-ng 8.3 | `ghcr.io/xcp-ng/xcp-ng-build-env:8.3` |
+
+specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.3 has no rpmlint package.
+
 You'll need Podman or Docker and a static specls binary. The releases and the VS Code extension include one.
 specls builds the image on first use, which takes about a minute, then reuses it.
 

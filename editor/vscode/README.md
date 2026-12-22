@@ -114,6 +114,17 @@ With Podman or Docker installed, you can run specls in your target distribution.
 }
 ```
 
+Use the image of the distribution you target:
+
+| Distribution | Image |
+| --- | --- |
+| Fedora 45 | `registry.fedoraproject.org/fedora:45` |
+| openSUSE Tumbleweed | `registry.opensuse.org/opensuse/tumbleweed:latest` |
+| openSUSE Leap 16.1 | `registry.opensuse.org/opensuse/leap:16.1` |
+| XCP-ng 8.3 | `ghcr.io/xcp-ng/xcp-ng-build-env:8.3` |
+
+specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.3 has no rpmlint package.
+
 The first run takes about a minute. specls builds a reusable image with Fedora's RPM macros, manual, linters and
 repository cache. You can then hover over a macro to see how Fedora expands it and check whether your workspace or
 Fedora's repositories provide each dependency.
