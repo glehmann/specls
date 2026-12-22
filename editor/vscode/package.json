@@ -108,7 +108,7 @@
             "No linter: specls reports rpm's parse warnings itself, with its own checks."
           ],
           "default": "rpmlint",
-          "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, or a container."
+          "markdownDescription": "The linter. For specs that are not trusted, use `rpmcrab`, without a container: a container protects the system, but not the workspace, which it can write."
         },
         "specls.shellcheck": {
           "type": "boolean",

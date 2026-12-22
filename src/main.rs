@@ -91,9 +91,10 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
   --linter rpmlint|rpmcrab|none
                      the linter, rpmlint by default; rpmlint has rpm parse
                      the specs, which runs their shell and Lua code as they
-                     are typed: for specs that are not trusted, use rpmcrab,
-                     or a container without network nor write access to the
-                     project; with none, no linter runs
+                     are typed: for specs that are not trusted, use rpmcrab
+                     without --container, which protects the system, but not
+                     the project, which the container can write; with none,
+                     no linter runs
   --rpmlint-config PATH
                      an rpmlint configuration file or directory of them,
                      for the linter

@@ -37,7 +37,8 @@ specls needs `rpm` for the macros, and a linter: `rpmlint` by default, or
   command running it. By default, the binary of the extension, else `specls`
   from the `PATH`.
 - `specls.linter`: the linter, `rpmlint` by default, `rpmcrab`, which is
-  safe on specs that are not trusted, or `none`.
+  safe on specs that are not trusted, without a container, or `none`. A
+  container protects the system, but not the workspace, which it can write.
 - `specls.shellcheck`: check the scripts with shellcheck, when it is
   installed. On by default.
 - `specls.checks`: report the findings of specls's own checks, like the

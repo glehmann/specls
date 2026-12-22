@@ -40,10 +40,11 @@ editor that speaks LSP, and comes as an extension for VS Code.
 
 > [!WARNING]
 > rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints the specs as
-> you type them, and those of the whole workspace when it starts. For specs you don't trust, use `--linter rpmcrab`, or
-> run specls [in a container](#in-containers), which has no network. Outside a container, specls itself never asks rpm
-> to expand a spec: it shows the macros from their definitions. In a container, it runs `rpmspec -P` on the spec,
-> whatever the linter, to show what rpm expands a macro to on hover, and the spec as rpm sees it.
+> you type them, and those of the whole workspace when it starts. Outside a container, specls itself never asks rpm to
+> expand a spec: it shows the macros from their definitions. In a container, it runs `rpmspec -P` on the spec, whatever
+> the linter, to show what rpm expands a macro to on hover, and the spec as rpm sees it. [A
+> container](#in-containers) protects the rest of your system, and has no network, but it can write in the workspace.
+> For specs you don't trust, use `--linter rpmcrab` outside a container.
 
 ## Getting started
 
@@ -372,8 +373,8 @@ distribution:
 specls --container registry.fedoraproject.org/fedora:45
 ```
 
-A container also keeps the code of the specs that rpm runs away from your system. specls uses podman, or docker when
-podman is not installed.
+A container also keeps the code of the specs that rpm runs away from the rest of your system, and from the network. It
+doesn't protect the workspace, as below. specls uses podman, or docker when podman is not installed.
 
 At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
 installs rpmlint, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the
@@ -392,6 +393,13 @@ host:
 - the directory of `--macro-cache`, so go to definition opens the macro files of the container. By default, it is a
   directory of `~/.cache/specls` named after the derived image, as each image has its own macro files;
 - its own binary, which must be static, like those of the releases and of the VS Code extension.
+
+The container can write in these directories but the last one: specls writes the filters of the suppressed findings
+beside the specs, or in `--rpmlintrc-dir`, and the macro files in `--macro-cache`. The code of a spec that rpm runs can
+therefore change the files of the workspace, like the other specs, or those of the options. It runs as rpmlint parses
+the spec, and, whatever the linter, as `rpmspec -P` shows what rpm expands a macro to. The container is meant to
+reproduce the system of a distribution, and to protect the host from the specs, not the project. For specs you don't
+trust, use rpmcrab outside a container, where rpm doesn't run their code.
 
 There are some limits:
 
