@@ -92,11 +92,12 @@ impl Config {
 pub enum Linter {
     /// rpm parses the spec, which runs its shell and Lua code as it is
     /// typed: on trusted specs, or in a container.
-    #[default]
     Rpmlint,
     /// A rewrite of rpmlint: rpm parses the spec too.
     Rpmcrab,
-    /// No linter: specls reports rpm's parse warnings itself.
+    /// No linter: specls reports rpm's parse warnings itself. It is the
+    /// default outside a container, as it runs no code of the specs.
+    #[default]
     None,
 }
 

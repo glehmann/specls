@@ -17,7 +17,7 @@ function server(context: ExtensionContext): ServerOptions {
 function options(config: WorkspaceConfiguration): string[] {
   const args = [];
   const linter = config.get<string>("linter");
-  if (linter && linter !== "rpmlint") {
+  if (linter && linter !== "auto") {
     args.push("--linter", linter);
   }
   if (!config.get("shellcheck", true)) {

@@ -89,11 +89,10 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      installed, as in containers installed without
                      documentation
   --linter rpmlint|rpmcrab|none
-                     the linter, rpmlint by default; rpmlint and rpmcrab
-                     have rpm parse the specs, which runs their shell and
-                     Lua code as they are typed: for specs that are not
-                     trusted, use a container, or none, with which no
-                     linter runs
+                     the linter: by default, none outside a container, with
+                     which no linter runs, and rpmlint in a container;
+                     rpmlint and rpmcrab have rpm parse the specs, which
+                     runs their shell and Lua code as they are typed
   --rpmlint-config PATH
                      an rpmlint configuration file or directory of them,
                      for the linter
@@ -250,6 +249,7 @@ fn main() -> Result<()> {
     let mut options = Options::default();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut args = argv.iter();
+    let mut linter = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().map(PathBuf::from).ok_or_else(|| anyhow!(USAGE));
         match arg.as_str() {
@@ -262,12 +262,12 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             "--linter" => {
-                options.lint.linter = match value()?.to_str() {
+                linter = Some(match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,
                     Some("rpmlint") => lint::Linter::Rpmlint,
                     Some("none") => lint::Linter::None,
                     _ => return Err(anyhow!(USAGE)),
-                }
+                })
             }
             "--rpmlint-config" => options.lint.files.push(value()?),
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
@@ -282,6 +282,11 @@ fn main() -> Result<()> {
             _ => return Err(anyhow!(USAGE)),
         }
     }
+    // rpmlint lints by default in a container, which protects the system
+    // from the code of the specs, as --container runs specls in one.
+    let contained = options.container.is_some() || container::inside();
+    options.lint.linter =
+        linter.unwrap_or(if contained { lint::Linter::Rpmlint } else { lint::Linter::None });
     if let Some(image) = &options.container {
         // All of them, as an editor may add one to those of the user.
         let mut args = Vec::new();

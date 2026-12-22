@@ -39,17 +39,22 @@ On openSUSE:
 sudo zypper install rpm-build rpmlint ShellCheck
 ```
 
-rpm-build provides `rpmspec`, and the system has `rpm` already. When a tool is missing, specls says so at startup, and
-does without it.
+rpm-build provides `rpmspec`, and the system has `rpm` already. specls lints with rpmlint by default in a container.
+Outside one, it runs no linter, unless you choose one with `specls.linter`. When a tool is missing, specls says so at
+startup, and does without it.
 
 The server starts only once you trust the workspace. Until then, in Restricted Mode, the extension only highlights the
 specs.
 
-> **Warning**: the linters, rpmlint and rpmcrab, have rpm parse the specs, and rpm runs their shell and Lua code. specls
-> lints the specs you open, and all the specs of the workspace when it starts. With a linter, and in a container,
-> specls also has rpm expand the macros on hover. For specs you don't trust, use a container, or set `specls.linter` to
-> `none` outside one: rpm then runs no code of the specs, unless `specls.expand` is `on`. A container protects the
-> system, but not the workspace, which it can write.
+> **Warning**: by default, specls lints the specs with rpmlint, and has rpm expand their macros on hover, only in a
+> container.
+>
+> rpm runs the shell and Lua code of a spec as it parses it, for the linters, rpmlint and rpmcrab, and to expand its
+> macros. specls lints the specs you open, and all the specs of the workspace when it starts. A container keeps that
+> code away from your system, but it can write in the workspace.
+>
+> To accept the risk outside a container, for the specs you trust, set `specls.linter` to `rpmlint` or `rpmcrab`:
+> specls then expands the macros too. `specls.expand` set to `on` alone expands them without a linter.
 
 Open a `.spec` file to try it: hover over `%{version}` to see its value, or type `%{` to see the macros.
 
@@ -76,7 +81,7 @@ also restarts when a setting of specls changes.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `specls.linter` | `rpmlint` | The linter: `rpmlint`, `rpmcrab`, a rewrite of rpmlint, or `none`. Both linters run the code of the specs. |
+| `specls.linter` | `auto` | The linter: `rpmlint`, `rpmcrab`, a rewrite of rpmlint, or `none`. Both linters run the code of the specs. `auto` is rpmlint in a container, and none outside one. |
 | `specls.shellcheck` | on | Checks the scripts with shellcheck, when it is installed. |
 | `specls.checks` | on | Reports the findings of the checks of specls. The syntax errors and the inactive branches are shown either way. |
 | `specls.ignore` | `[]` | The codes of the findings not to report, whatever their source, like `unused-macro` or `SC2086`. |
@@ -87,12 +92,12 @@ also restarts when a setting of specls changes.
 | `specls.server.args` | `[]` | Other [options](https://github.com/glehmann/specls#options) of the server, like `["--macro-cache", "/var/tmp/specls"]`. They come after those of the settings above, and win over them. |
 | `specls.trace.server` | `off` | Logs the messages with the server in the specls output. |
 
-The settings of a workspace, in its `.vscode/settings.json`, apply to one project. For example, to lint with rpmcrab
-and drop two findings:
+The settings of a workspace, in its `.vscode/settings.json`, apply to one project. For example, to lint the trusted specs of
+a project with rpmlint, and drop two findings:
 
 ```json
 {
-  "specls.linter": "rpmcrab",
+  "specls.linter": "rpmlint",
   "specls.ignore": ["unused-macro", "SC2086"]
 }
 ```

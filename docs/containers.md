@@ -48,7 +48,8 @@ specs, or in `--rpmlintrc-dir`, and the macro files in `--macro-cache`. The code
 change the files of the workspace, like the other specs, or those of the options. It runs as the linter has rpm parse the
 spec, and as `rpmspec -P` shows what rpm expands a macro to, unless `--no-expand` turns the expansion off. The
 container is meant to reproduce the system of a distribution, and to protect the host from the specs, not the
-project. Outside a container, `--linter none` runs no code of the specs, unless you give `--expand`.
+project. Outside a container, specls runs no code of the specs by default, unless you choose a linter with
+`--linter`, or the expansion with `--expand`.
 
 ## Limits
 

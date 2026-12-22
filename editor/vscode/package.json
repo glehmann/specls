@@ -98,17 +98,19 @@
         "specls.linter": {
           "type": "string",
           "enum": [
+            "auto",
             "rpmlint",
             "rpmcrab",
             "none"
           ],
           "enumDescriptions": [
+            "rpmlint in a container, and none outside one.",
             "rpm parses the specs, which runs their shell and Lua code as they are typed.",
             "A rewrite of rpmlint: rpm parses the specs too.",
             "No linter: specls reports rpm's parse warnings itself, with its own checks."
           ],
-          "default": "rpmlint",
-          "markdownDescription": "The linter. rpmlint and rpmcrab have rpm parse the specs, which runs their code: for specs that are not trusted, use `none` outside a container."
+          "default": "auto",
+          "markdownDescription": "The linter. rpmlint and rpmcrab have rpm parse the specs, which runs their code. By default, specls lints with rpmlint in a container, which protects the system from it, and runs no linter outside one: choose `rpmlint` or `rpmcrab` for the specs you trust."
         },
         "specls.shellcheck": {
           "type": "boolean",

@@ -18,11 +18,13 @@ The linter checks the spec 300 ms after its last change, and its findings appear
 
 ## The linters
 
+specls lints with rpmlint by default in a container, and runs no linter outside one. `--linter rpmlint` and
+`--linter rpmcrab`, a rewrite of rpmlint, choose the linter. specls copies the buffer in a directory that links to the
+other files of the spec's directory, for `%include %{SOURCE1}`, and the linter lints the copy. Both linters have rpm
+parse the spec, which runs its shell and Lua code, in about 0.2 s.
+
 The linter loads the rpmlintrc files beside the spec. `--rpmlint-config` and `--rpmlintrc-dir` add the configuration and
-the filters of the project. rpmlint is the default, and `--linter rpmcrab` lints with rpmcrab, a rewrite of rpmlint.
-specls copies the buffer in a directory that links to the other files of the spec's directory, for
-`%include %{SOURCE1}`, and the linter lints the copy. Both linters have rpm parse the spec, which runs its shell and Lua
-code, in about 0.2 s.
+the filters of the project.
 
 With `--linter none`, no linter runs. At startup, specls tells the editor which of the tools it runs it doesn't find,
 and runs neither a missing linter, as with `--linter none`, nor a missing shellcheck.
