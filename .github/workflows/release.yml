@@ -161,8 +161,8 @@ jobs:
           retention-days: 1
 
   # One VS Code extension by platform, with its binary, and a universal one
-  # without, which runs specls from the PATH. The Marketplace trusts this
-  # workflow to publish them, so the job needs no token for it.
+  # without, which runs specls from the PATH. The Marketplace and Open VSX
+  # trust this workflow to publish them, so the job needs no token for them.
   vscode-extension:
     name: vscode-extension
     needs: ['create-release', 'build-release']
@@ -206,29 +206,18 @@ jobs:
           package alpine-arm64 aarch64-unknown-linux-musl
           package universal ""
           shasum -a 256 *.vsix > "specls-$VERSION.vsix.sha256"
-      - name: Publish to the Marketplace
-        working-directory: editor/vscode
-        run: npx vsce publish --oidc --packagePath *.vsix
-      # The extensions of VSCodium and other editors. Open VSX trusts this
-      # workflow to publish them, but only once the extension exists there:
-      # the first release publishes it with the token of the OVSX_PAT secret,
-      # to remove afterwards.
-      - name: Publish to Open VSX
-        working-directory: editor/vscode
-        shell: bash
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: |
-          if [ -n "$OVSX_PAT" ]; then
-            npx ovsx publish --packagePath *.vsix
-          else
-            npx ovsx publish --trusted-publishing --packagePath *.vsix
-          fi
       - name: Upload the extensions
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: gh release upload "$VERSION" editor/vscode/*.vsix*
+      - name: Publish to the Marketplace
+        working-directory: editor/vscode
+        run: npx vsce publish --oidc --packagePath *.vsix
+      # The extensions of VSCodium and other editors.
+      - name: Publish to Open VSX
+        working-directory: editor/vscode
+        run: npx ovsx publish --trusted-publishing --packagePath *.vsix
 
   # With crates.io's trusted publishing: no token stored in the repository.
   publish-crate:
