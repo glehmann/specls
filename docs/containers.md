@@ -1,0 +1,76 @@
+# In containers
+
+specls works on the system it runs in: it uses the macros of rpm, its macro path, the linter and its configuration. To
+work on the specs of another distribution, `--container IMAGE` runs specls in a container of `IMAGE`, an image of that
+distribution:
+
+```sh
+specls --container registry.fedoraproject.org/fedora:45
+```
+
+specls uses podman, or docker when podman is not installed. Its own binary must be static, like those of the releases
+and of the VS Code extension, to run in any image.
+
+## The image
+
+At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
+installs rpmlint, ShellCheck, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the
+repositories, for the completion of the package names and `package-not-found`. It also installs the packages named
+`*-rpm-macros` or `*-srpm-macros`, like `python3-rpm-macros`, for the macros of the build dependencies, like
+`%py3_build`. specls installs them without their dependencies, which may be whole toolchains, like golang or R: only
+their macro files matter.
+
+This takes about a minute. specls answers the editor at once, so the editor doesn't give up, and serves the specs once
+the image is ready. Run in a terminal, the command only builds the image. specls builds the image again when `IMAGE`
+changes, like after a `podman pull`, and then removes the previous one.
+
+When the distribution has no ShellCheck, or one too old, like XCP-ng 8.3, specls downloads the static binary of a
+shellcheck release from GitHub, on x86_64 and aarch64, and checks its checksum. `--no-shellcheck` installs none.
+
+## What the container sees
+
+The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the
+host:
+
+- the root of the workspace, where the editor starts specls;
+- the files and directories of its options, like `--rpmlint-config`;
+- the directory of `--macro-cache`, so go to definition opens the macro files of the container. By default, it is a
+  directory of `~/.cache/specls` named after the derived image, as each image has its own macro files;
+- its own binary, read-only.
+
+## What the container protects
+
+The container keeps the code of the specs that rpm runs away from the rest of your system, and from the network. It
+doesn't protect the workspace.
+
+The container can write in the directories it mounts: specls writes the filters of the suppressed findings beside the
+specs, or in `--rpmlintrc-dir`, and the macro files in `--macro-cache`. The code of a spec that rpm runs can therefore
+change the files of the workspace, like the other specs, or those of the options. It runs as rpmlint parses the spec,
+and, whatever the linter, as `rpmspec -P` shows what rpm expands a macro to. The container is meant to reproduce the
+system of a distribution, and to protect the host from the specs, not the project. For specs you don't trust, use
+rpmcrab outside a container, where rpm doesn't run their code.
+
+## Limits
+
+- When the repositories of `IMAGE` don't have rpmlint, like those of XCP-ng 8.3, specls runs without linter, unless
+  `IMAGE` has it.
+- The packages of the repositories come from dnf or yum: with zypper, there are none.
+- When `IMAGE` doesn't have rpm's manual, `--spec-doc` gives it from the host.
+
+## In the editors
+
+With Helix, in the `languages.toml` of the project, in `.helix`:
+
+```toml
+[language-server.specls]
+command = "specls"
+args = ["--container", "registry.fedoraproject.org/fedora:45"]
+```
+
+With VS Code, in the `.vscode/settings.json` of the project:
+
+```json
+{
+  "specls.container": "registry.fedoraproject.org/fedora:45"
+}
+```

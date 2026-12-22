@@ -13,38 +13,44 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-specls brings the comfort of a modern IDE to RPM spec files. It understands the structure of your specs, with the
-[tree-sitter-rpmspec](https://gitlab.com/cryptomilk/tree-sitter-rpmspec) parser: it completes, explains, navigates and
-renames their tags, macros, subpackages and dependencies. It also shows the findings of
-[rpmlint](https://github.com/rpm-software-management/rpmlint) as you type, and fixes many of them. It works in any
-editor that speaks LSP, and comes as an extension for VS Code.
+<p align="center">
+  <a href="#getting-started">Install</a> ·
+  <a href="editor/vscode/README.md">VS Code</a> ·
+  <a href="#options">Options</a> ·
+  <a href="#in-containers">Containers</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
+
+specls is a language server for RPM spec files. It catches mistakes as you type, completes macros and package names,
+and takes you from a dependency to the spec that builds it. Hover over a macro to see its value, rename a subpackage
+across its sections, or bump the release with its changelog entry in one action. It works in any editor that speaks
+LSP, and comes as an extension for VS Code.
 
 ![A finding of rpmlint and its explanation, in Helix](docs/screenshot.png)
 
 ## Highlights
 
-- **Lint as you type**: the findings of rpmlint or [rpmcrab](https://github.com/plusky/rpmcrab) appear without saving,
-  for the open specs and for all the specs of the workspace. shellcheck checks their scripts.
-- **Checks of its own**: specls reports syntax errors, undefined and unused macros, duplicate dependencies and files,
-  and patches that are missing, not declared or not applied.
-- **Completion**: specls completes tags, sections, macros, architectures, and the package names of the dependencies.
-- **Navigation**: go to definition, references and rename work on macros, subpackages and packages, across the specs of
-  the workspace.
-- **Hover and inlay hints**: specls shows the values of the macros, what rpm expands them to in a container, rpm's
-  manual for the tags and sections, rpmlint's explanations, and the version of the dependencies.
-- **Code actions**: specls fixes findings, suppresses those you accept, removes unused macros and duplicates, declares
-  patch files, adds changelog entries, and bumps the release.
-- **Inactive code**: specls fades the branches of the `%if` that the build skips, like rust-analyzer does.
-- **Containers**: `--container IMAGE` runs specls in a container of the distribution of your specs, with its macros,
-  its linter and its repositories.
+- **Catch mistakes as you type.** specls reports undefined macros, patches that are missing or not applied, duplicate
+  dependencies and files, and dependencies that no package provides.
+  [rpmlint](https://github.com/rpm-software-management/rpmlint) or [rpmcrab](https://github.com/plusky/rpmcrab), and
+  [shellcheck](https://www.shellcheck.net/), check the buffer without you saving it.
+- **Complete your spec.** specls completes tags, sections, macros, architectures, the options of macros like
+  `%autosetup -p1`, and package names.
+- **Understand the macros.** specls shows their values inline, and their definitions on hover, even in rpm's macro
+  files, where go to definition leads too.
+- **Navigate your packages.** Go from a dependency to the spec that builds it, find the specs that depend on a package,
+  and rename macros and subpackages.
+- **See what the build skips.** specls fades the branches of the conditionals that are inactive, and tells why on hover.
+- **Fix common problems.** Apply quick fixes, declare patch files, remove duplicates, add changelog entries and bump the
+  release.
+- **Work on another distribution.** Run specls in a container of the target distribution, with its macros, its linter
+  and its repositories.
 
 > [!WARNING]
-> rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints the specs as
-> you type them, and those of the whole workspace when it starts. Outside a container, specls itself never asks rpm to
-> expand a spec: it shows the macros from their definitions. In a container, it runs `rpmspec -P` on the spec, whatever
-> the linter, to show what rpm expands a macro to on hover, and the spec as rpm sees it. [A
-> container](#in-containers) protects the rest of your system, and has no network, but it can write in the workspace.
-> For specs you don't trust, use `--linter rpmcrab` outside a container.
+> rpmlint, the default linter, has rpm parse the specs, and rpm runs their shell and Lua code. specls lints the specs
+> you type, and all the specs of the workspace when it starts, opened or not. For specs you don't trust, use
+> `--linter rpmcrab` outside a container. In a container, rpm expands the macros whatever the linter: the container
+> has no network, but it can write in the workspace.
 
 ## Getting started
 
@@ -53,7 +59,7 @@ editor that speaks LSP, and comes as an extension for VS Code.
 - **VS Code**: install the specls extension from the
   [Marketplace](https://marketplace.visualstudio.com/items?itemName=specls.specls) or
   [Open VSX](https://open-vsx.org/extension/specls/specls). It includes the specls binary for Linux, on x86_64 and
-  arm64. See [its README](editor/vscode/README.md) for its settings.
+  arm64. See [its README](editor/vscode/README.md).
 - **Fedora** 43, 44, 45 and rawhide, from [COPR](https://copr.fedorainfracloud.org/coprs/glehmann/specls/):
 
   ```sh
@@ -74,10 +80,9 @@ editor that speaks LSP, and comes as an extension for VS Code.
 - **Static binary**: download it from the [releases](https://github.com/glehmann/specls/releases). It runs in
   containers of any distribution.
 
-At run time, specls needs `rpm`, for the macro files, and the linter: `rpmlint`, or `rpmcrab` with `--linter rpmcrab`.
-The packages of Fedora and openSUSE recommend `rpmlint`. On Tumbleweed, rpmcrab provides it, in its rpmlint
-compatibility mode. At startup, specls asks the editor to show the tools it runs that it doesn't find: `rpm`, `rpmspec`,
-the linter and shellcheck. It then runs neither a missing linter, as with `--linter none`, nor a missing shellcheck.
+specls runs `rpm` for the macros of the system, rpmlint by default to lint the specs, and shellcheck for their scripts.
+`--linter rpmcrab` uses rpmcrab instead of rpmlint, and `--linter none` runs no linter. The packages of Fedora and
+openSUSE recommend rpmlint. At startup, specls tells which of these tools it doesn't find, and does without them.
 
 ### Configure your editor
 
@@ -90,8 +95,12 @@ command = "specls"
 [[language]]
 name = "rpmspec"
 language-servers = ["specls"]
+```
 
-# rpm's macro files, where go to definition leads
+Helix shows the inlay hints with `display-inlay-hints = true` in `[editor.lsp]`. To use specls in rpm's macro files too,
+where go to definition leads, add:
+
+```toml
 [[language]]
 name = "rpm-macros"
 scope = "source.rpm-macros"
@@ -100,231 +109,48 @@ comment-token = "#"
 language-servers = ["specls"]
 ```
 
-Helix shows the inlay hints with `display-inlay-hints = true` in `[editor.lsp]`.
-
-Other editors start `specls` for the spec files, and for rpm's macro files: it talks LSP on its standard input and
+Other editors start `specls` for the spec files, and for rpm's macro files: it speaks LSP on its standard input and
 output.
 
-## Features
+### Try it
 
-### Diagnostics
+Open a spec, hover over `%{version}` to see its value, or type `%{` to see the macros. The findings appear as you type.
+[docs/demo.spec](docs/demo.spec) is a small spec with a few mistakes to try specls on.
 
-The linter checks the spec 300 ms after its last change, and its findings appear on the lines they are about.
+## In containers
 
-- specls lints the buffer, not the file on disk, so you don't need to save the spec.
-- specls also lints all the specs of the workspace, as they are on disk, for the workspace diagnostics of the editor,
-  like Helix's `space-D`. It looks for them up to three directories deep, but not in hidden directories and `target`. It
-  lints them in the background, after the open specs.
-- specls lints the specs again when the editor reports a change of a spec, of an rpmlintrc file or of the
-  configuration. This includes changes made outside the editor, like a `git checkout`, when the editor watches the
-  files, like Helix does.
-- rpmlint loads the rpmlintrc files beside the spec. `--rpmlint-config` and `--rpmlintrc-dir` add the configuration and
-  the filters of the project.
+Editing a spec for another distribution? Run specls in a container of that distribution, with its macros, its linter
+and its repositories:
 
-The two linters work differently:
+```sh
+specls --container registry.fedoraproject.org/fedora:45
+```
 
-| Linter | How specls runs it | Time per spec |
-| --- | --- | --- |
-| rpmlint, the default | specls copies the buffer in a directory that links to the other files of the spec's directory, for `%include %{SOURCE1}`. rpm parses the spec. | about 0.2 s |
-| rpmcrab (`--linter rpmcrab`) | rpmcrab reads the buffer on its standard input, and rpm doesn't parse it (`--no-spec-parse`). | about 0.06 s |
+specls builds an image from it at its first run, in about a minute, and uses it afterwards. In the container, specls
+shows what rpm expands the macros to, checks the dependencies against the repositories of the distribution, and fades
+the branches that its build skips. It needs podman or docker, and a static specls binary, like those of the releases
+and of the VS Code extension.
 
-[shellcheck](https://www.shellcheck.net/) checks the shell scripts of the spec: its build sections, like `%build`, and
-its scriptlets, but not those whose `-p` names another interpreter, like `-p <lua>`. shellcheck doesn't know rpm's
-syntax, so specls changes the scripts first:
+The container has no network, but it can write in the workspace. See [Containers](docs/containers.md) for what it
+installs and mounts, its limits, and how to set it in Helix and VS Code.
 
-- the macros, and the variables that rpm sets, like `$RPM_BUILD_ROOT`, become words of their length. Like rpm, specls
-  leaves alone the macros that nothing defines, like the `%s` of `printf '%s'`;
-- the lines of the conditionals and of the macro definitions become empty, and so do the branches that the build skips.
+## Diagnostics
 
-The findings are therefore on the lines of the spec. specls turns off those that the replaced macros make up, like the
-comparisons of constants, and, in the build sections, SC2164, the `cd` without `|| exit`: rpm runs them with `sh -e`.
-shellcheck reads the configuration of the user, like `~/.shellcheckrc` or `SHELLCHECK_OPTS="-e SC2086"`, but not the
-one of the project, as it checks copies of the scripts. When shellcheck is not installed, specls says so at startup, and
-checks no scripts. `--no-shellcheck` turns the check off. In a container, specls installs the ShellCheck of the
-distribution in the image. When the distribution has none, or one too old, like XCP-ng 8.3, specls downloads the static
-binary of a shellcheck release from GitHub instead, on x86_64 and aarch64.
+The findings come from three sources:
 
-specls adds checks of its own, on what the linters don't see:
+- **The linter**: rpmlint, the default, has rpm parse the spec, in about 0.2 s. rpmcrab reads the spec alone, without
+  running its code, in about 0.06 s. rpmlint loads the rpmlintrc files beside the spec, and `--rpmlint-config` and
+  `--rpmlintrc-dir` add those of the project.
+- **shellcheck** checks the build sections and the shell scriptlets. specls replaces the macros and empties the
+  branches that the build skips before, so the findings are on the lines of the spec. Install shellcheck to enable it,
+  or turn it off with `--no-shellcheck`.
+- **specls** checks what the linters don't see: syntax errors, as you type, patches that are missing, not declared or
+  not applied, undefined and unused macros, duplicate dependencies, files and locales, and dependencies that no package
+  provides. Without rpmlint, specls also reports rpm's warnings about the spec, like a second `Summary` or a wrong
+  changelog date.
 
-| Check | What it reports |
-| --- | --- |
-| Syntax errors | An `%if` without `%endif`, an unclosed `%{`… They appear at once, before the linter. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. |
-| `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
-| `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
-| `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
-| `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
-| `unused-macro` | A `%global` or `%define` that nothing uses. specls fades it, and a code action removes it. |
-| `duplicate-dependency` | A dependency that a tag of the same kind already gives, with the same version, which rpm merges silently. The `BuildRequires` of the subpackages are those of the whole build. |
-| `file-listed-twice` | A file that the same `%files` already lists, by its path, by a directory that holds it, or by a glob, of which rpmbuild warns at the end of the build. |
-| `duplicate-locale` | A locale that a `%lang` repeats, of which rpmbuild warns too. |
-| `package-not-found` | A dependency that neither the specs of the workspace nor the packages of the repositories provide, like a typo in a name, or a package of another distribution. |
-
-The patch checks skip what they can't be sure of, like sources whose macros are not simple.
-
-`undefined-macro` skips the uses it can't be sure of:
-
-- the uses under a condition, like `%{?name}` or in an `%if`;
-- the uses in the arguments of builtins, like `%{expand:}` and `%{lua:}`;
-- the uses in the changelog;
-- the names of three letters or fewer without braces, as they may be formats that rpm leaves alone, like
-  `date +%Y%m%d`;
-- the whole spec when it defines macros in other files or with code, like with `%include` or `rpm.define()`.
-
-`unused-macro` skips the macros that rpm may read: those that rpm defines, that its macros or its Lua modules name, like
-`%{forgeurl}` for `%forgemeta`, and those that start with `_`, like `%{_lto_cflags}`. It skips the whole spec when it
-has undefined macros, as their package may read the macros of the spec, and when it defines macros in other files or
-with code. Only rpm reads the macros: a tool that reads the spec itself may still use them.
-
-The duplicates in the branches of a conditional that exclude each other, like `%if` and `%else`, are not duplicates.
-`file-listed-twice` expands the paths with the simple macros of the spec and those of rpm, and skips the paths with
-other macros. It skips `%exclude`, which is meant to repeat a path, and the `%files` sections that hold the header of
-another in a conditional, as their lines may belong to either package. Its paths are those of the system specls runs
-in, like the macros: on Fedora 42 and later, `%{_sbindir}` is `/usr/bin`, so `%{_sbindir}/foo` and `%{_bindir}/foo`
-are the same file there, but not on the distributions before.
-
-The macros are those of the system specls runs in. specls therefore reports as undefined the macros of the packages that
-are not installed, and those given to `rpmbuild` with `--define`. When a package of the repositories defines the macro,
-like `python3-rpm-macros` defines `%py3_build`, the warning becomes a hint that names the package. specls knows these
-packages from their `rpm_macro()` provides, which the packages of Fedora, EL10 and openSUSE declare, but not those of
-EL9 or older. Like `package-not-found`, this needs a container or `--packages`, and with openSUSE, only `--packages` gives
-the packages.
-
-`package-not-found` runs only when the packages are those of the distribution of the specs: in a container, or with
-`--packages`. The repositories of the host may be those of another distribution. The check skips:
-
-- the names that the repositories don't list, like files, or that specs don't require by hand, like libraries;
-- the names with macros that are not simple;
-- the dependencies in the branches of conditionals that the build skips;
-- the whole spec when there are no packages, like in a container without the cache of its package manager.
-
-rpmlint has rpm parse the spec, and reports the warnings of rpm as `specfile-warning`. When rpmlint doesn't run, because
-the linter is rpmcrab or rpmlint isn't installed, specls reports these warnings itself, from the spec's text, without
-running its code:
-
-| Check | What it reports |
-| --- | --- |
-| `second-tag` | A `Summary`, `Group`, `License`, `Vendor`, `Distribution` or `Packager` that the package already gives, in the same language. |
-| `prereq-use`, `buildprereq-use` | The deprecated `PreReq` and `BuildPrereq` tags. |
-| `unversioned-explicit-obsoletes` | An `Obsoletes` without a version, which obsoletes all the versions of the package. |
-| `obsoletes-greater-than` | An `Obsoletes` with `>` or `>=`, which obsoletes the newer versions too. |
-| `multiple-files-sections` | A second `%files` for the same package: rpm keeps only the last one. |
-| `bogus-changelog-date` | A changelog date whose day of the week is wrong, or whose day is not in its month. Like rpm, specls stops after the first entry older than `%_changelog_trimage` before the newest one, which is two years on Fedora. |
-| `macro-in-comment` | A comment in which rpm expands a macro, like `# %global foo 1`, which defines `foo`. rpm expands them in the preamble, in `%description`, in `%files` and in `%changelog`, but not in the scripts. |
-
-specls reports each `Obsoletes` dependency, where rpm reports only the last one of its line. Like the duplicates, the tags
-and sections in the branches of a conditional that exclude each other are not repeated.
-
-### Completion
-
-specls completes only what can be written where the cursor is:
-
-- the preamble tags, at the start of the lines of the preamble and of the `%package` sections. It proposes the next free
-  `SourceN:` and `PatchN:`, and marks rpm's deprecated tags;
-- the keywords of the sections, scriptlets, conditionals and macro definitions, after a `%` at the start of a line, and
-  the directives of `%files` in it;
-- the macro names after `%` and `%{`, those of the spec and those of rpm;
-- the architectures after `%ifarch`, `%ifnarch` and `%elifarch`, and in the `BuildArch`, `ExclusiveArch` and
-  `ExcludeArch` tags, with rpm's macros that list them, like `%{ix86}`;
-- the package names in the dependency tags but `Provides`. The packages the workspace builds come first, then those of
-  the repositories, with the provides that specs require, like `pkgconfig(glib-2.0)` or `perl(Foo)`;
-- the options of the parametric macros after a `-`, like the `-p` of `%autosetup -p1`, from the macro's definition in
-  the spec or in rpm's macro files. rpm's manual describes those of `%setup`, `%patch` and `%autosetup`.
-
-As you type the arguments of a parametric macro, its signature shows its options, and the one you type.
-
-It completes nothing in the comments and the changelog.
-
-### Hover and inlay hints
-
-Hover shows:
-
-- the linter's explanation of the findings on the line (`--explain`);
-- the patches that a `Patch` tag, a `%patch` line or `%{PATCHn}` names: their subject, author and date, and the lines
-  they change in each file, like git's diffstat;
-- rpm's manual (`spec.md`) for the tags, sections, scriptlets, conditionals and `%files` directives;
-- the value of a macro, when the spec's simple macros resolve it, then its definition. The definition comes from the
-  spec, its tag, or rpm's macro files, with the file it is in;
-- in a container, what rpm expands a macro to, at its place in the spec: specls runs `rpmspec -P` on the buffer, with
-  the macro echoed before its line. This runs the shell and Lua code of the spec, and gives the values that the simple
-  macros can't, like those of `%{buildroot}` or `%configure`. rpm expands nothing in the branches that the build skips,
-  and the hover says so. Out of a container, the macros of the host may not be those of the distribution of the spec,
-  so the hover advises `--container` instead, when the spec's simple macros don't resolve the macro;
-- the version and summary of a dependency that the workspace doesn't build, or of the package that provides it, like
-  `pkgconfig(glib-2.0)`.
-
-The inlay hints show the values of the spec's simple macros where they are used, like `%{version} = 1.2`. specls
-resolves them from the one-line definitions and the tags of the spec, without running its code.
-
-### Navigation and rename
-
-- **Go to definition** on a macro leads to its definition in the spec or in rpm's macro files. On the macros that rpm
-  defines from tags, like `%{version}`, `%{SOURCE1}` or `%{S:1}`, it leads to their tags.
-  On a build option, like the `x` of `%{with x}`, or on the `%{with_x}` it defines, it leads to its `%bcond` line.
-- **rpm's macro files**, like `/usr/lib/rpm/macros` or `macros.d/macros.*`, have go to definition and hover on their
-  macros, to follow a definition from file to file, an outline of the macros they define, and semantic tokens. specls
-  tells them by their name, `macros`, `macros.*` or `.rpmmacros`, and lints only the specs.
-- **References and highlights** find every way a macro is written: `%name`, `%{name}`, `%{?name}`, `%{!?name:…}`, and in
-  conditions.
-- **Rename** works on the macros the spec defines.
-- **Subpackage rename** renames a `%package` with its `%description`, `%files`, scriptlets and triggers, in their short
-  form or with `-n`. It also renames the dependencies of the spec on it, and keeps their macros, like `%{name}-libs`.
-- **Packages**: go to definition on a dependency, like `BuildRequires: foo-devel`, leads to the spec that builds it: its
-  `Name`, a `%package`, or a `Provides`. References of a package name list the specs that depend on it. specls
-  substitutes their simple macros, like `%{name}-libs`.
-- **Workspace symbols**, like Helix's `space-S`, list the sections, macro definitions and packages of all the specs of
-  the workspace.
-
-### Code actions
-
-specls fixes these findings of the linter, and the same findings of specls without rpmlint, on their line:
-
-| Finding | Fix |
-| --- | --- |
-| `macro-in-%changelog`, `macro-in-comment` | Escape the macro, as `%%foo`. |
-| `setup-not-quiet` | Add `-q` to `%setup`. |
-| `patch-macro-old-format` | Write `%patch0` as `%patch -P 0`. |
-| `deprecated-grep` | Replace `egrep` and `fgrep` with `grep -E` and `grep -F`. |
-| `buildprereq-use` | Replace `BuildPrereq` with `BuildRequires`. |
-| `non-break-space` | Replace the non-breaking spaces with spaces. |
-
-Other actions:
-
-- **Suppress a finding**: specls adds an `addFilter` to the rpmlintrc that the linter loads for the spec, and creates it
-  when there is none. specls writes the file itself, rather than leave it in a buffer to save, and lints the open specs
-  again.
-- **Declare the patches**: specls adds the patch files that the spec doesn't declare, with the next numbers, after the
-  last `Patch` tag. After a `Patch` tag, completion proposes the patch files that the spec doesn't name yet.
-- **Remove an unused macro**: specls removes the lines of a definition that `unused-macro` reports.
-- **Remove a duplicate**: specls removes the line of a duplicate dependency or file, when the line holds nothing else.
-- **Add a changelog entry** at the top of `%changelog`, with today's date and rpm's `%packager`, or else git's user. The
-  entry has the spec's `[epoch:]version-release` when its simple macros resolve it. specls adds none with
-  `%autochangelog`.
-- **Bump the release**, with a changelog entry for the new release. The last number of `Release` outside macros
-  increments, like the `3` of `%{?xsrel}.3%{?dist}`. When the `Version` isn't the one of the latest changelog entry,
-  the action is **Update to the version** instead: `Release` becomes `1`, followed by the macros it ends with, and the
-  entry says "Update to" the version. specls bumps nothing with `%autorelease`. For the tools that
-  bump the release their way, `--no-bump` hides the action.
-- **Show the spec as rpm sees it**: specls writes the output of `rpmspec -P`, with the macros expanded and the
-  conditionals resolved, to a read-only file in `--macro-cache`, and the editor opens it. This needs a container, like
-  the hover of what rpm expands a macro to.
-
-### Highlighting and structure
-
-- **Inactive code** is faded, like rust-analyzer does: the branches of an `%if`, `%ifarch` or `%ifos` whose condition
-  is false, and those after a branch that is taken. specls evaluates the conditions like rpm, with the macros of the
-  spec, those of the system it runs in, and the defaults of `%bcond`. In a container of the target distribution, the
-  branches are those of that distribution. specls fades only the branches it is sure of: a macro defined with code, or
-  in a branch it can't evaluate, leaves the conditions using it alone. The hover tells why the code is inactive.
-- **Semantic tokens** highlight the spec with the `highlights.scm` of the grammar, the one of Neovim and Helix, for the
-  editors that color with the server, like VS Code. The editor's grammar highlights the shell code of the scriptlets.
-- **Outline** lists the sections, with the macros each defines, including those in conditionals.
-- **Folding** works on the sections, conditionals, changelog entries, multi-line macro definitions and comment blocks.
-- **Selection range** expands the selection along the syntax tree: from a name to its dependency, its tag, its section,
-  and the whole spec, like VS Code's "Expand Selection".
-- **Links** lead from the `Source` and `Patch` tags, and from the entries of `%sourcelist` and `%patchlist`, to the
-  local file, beside the spec or in `../SOURCES`, else to their URL. `URL`, `BugURL` and `VCS` link to the web. specls
-  substitutes their simple macros, the one-line `%define` and `%global` values, and the tags rpm makes macros of, like
-  `%{name}` and `%{version}`. A target with another macro gets no link.
+`--no-checks` turns off the checks of specls, and `--ignore CODE` drops the findings of a code, like `unused-macro` or
+`SC2086`. [Diagnostics](docs/diagnostics.md) lists the checks, and tells when each one stays silent.
 
 ## Options
 
@@ -334,95 +160,39 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
        [--no-shellcheck] [--no-checks] [--ignore CODE]... [--container IMAGE] [--version]
 ```
 
-- `--macro-cache DIR`: copy the macro files that go to definition points at to `DIR`, at their full path. When specls
-  runs in a container, `DIR` is a directory shared with the host at the same path, for the editor to open them.
-- `--spec-doc FILE`: rpm's manual, `spec.md`, when it is not installed, as in containers installed without
-  documentation.
-- `--linter rpmlint|rpmcrab|none`: the linter, rpmlint by default. With `none`, no linter runs, and specls reports
-  rpm's parse warnings itself.
-- `--rpmlint-config PATH`: a configuration file of the linter, or a directory of them (`-c`).
-- `--rpmlintrc-dir DIR`: a directory of the filters of each package, `<package>.rpmlintrc`. The package is named after
-  the directory of its spec. specls loads these filters after the rpmlintrc files beside the spec, and writes the
-  suppressed findings there.
-- `--packages FILE`: the packages of the repositories, for completion, hover and `package-not-found`. specls reads the
-  file again when it changes. Its format is the output of `dnf repoquery` with this query format, written with real
-  tabs, as dnf5 doesn't read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. By default, specls runs that
-  query on the cache of dnf, or else of yum, once, without refreshing it: the packages are then those of the
-  repositories of the system specls runs in, as of the last run of its package manager.
-- `--no-bump`: offer no action bumping the release, for the tools that bump it their way.
-- `--no-shellcheck`: don't check the shell scripts of the specs with shellcheck. specls checks them by default, when
-  shellcheck is installed. See [Diagnostics](#diagnostics).
-- `--no-checks`: don't report the findings of specls's own checks, like `undefined-macro` or rpm's parse warnings. The
-  syntax errors and the inactive branches of the conditionals are still shown.
-- `--ignore CODE`: don't report the findings of code `CODE`, whatever their source: a check of specls, of the linter,
-  or of shellcheck, like `unused-macro` or `SC2086`. It can be repeated. In VS Code, `specls.ignore` in the settings
-  of a workspace does it for one project.
-- `--container IMAGE`: run specls in a container of `IMAGE`, an image of the distribution of the specs. See
-  [In containers](#in-containers).
-- `--version`: print the version of specls and exit.
+| Option | What it does |
+| --- | --- |
+| `--linter rpmlint\|rpmcrab\|none` | Chooses the linter, rpmlint by default. With `none`, no linter runs, and specls reports rpm's warnings itself. |
+| `--no-shellcheck` | Checks no scripts with shellcheck. |
+| `--no-checks` | Turns off the checks of specls. The syntax errors and the inactive branches are still shown. |
+| `--ignore CODE` | Drops the findings of `CODE`, whatever their source: specls, the linter or shellcheck. It can be repeated. |
+| `--no-bump` | Offers no action that bumps the release, for the tools that bump it their way. |
+| `--container IMAGE` | Runs specls in a container of `IMAGE`. See [In containers](#in-containers). |
+| `--packages FILE` | Reads the packages of the repositories from `FILE`, for completion, hover and `package-not-found`. |
+| `--rpmlint-config PATH` | Adds a configuration file of the linter, or a directory of them (`-c`). |
+| `--rpmlintrc-dir DIR` | Loads the filters of each package from `DIR/<package>.rpmlintrc`, after those beside the spec. |
+| `--macro-cache DIR` | Copies the macro files that go to definition leads to into `DIR`, for the editor to open them from a container. |
+| `--spec-doc FILE` | Reads rpm's manual, `spec.md`, from `FILE`, when it is not installed. |
+| `--version` | Prints the version of specls. |
+
+- **`--packages FILE`**: the file is the output of `dnf repoquery` with this query format, written with real tabs, as
+  dnf5 doesn't read `\t`: `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. specls reads it again when it changes.
+  By default, specls runs that query once on the cache of dnf, or else of yum, without refreshing it. The packages are
+  then those of the system specls runs in, as of the last run of its package manager.
+- **`--rpmlintrc-dir DIR`**: a package is named after the directory of its spec. specls writes the suppressed findings
+  in its file.
+- **`--macro-cache DIR`**: the files are at their full path in `DIR`. In a container, `DIR` is shared with the host at
+  the same path. With `--container`, specls picks a directory of `~/.cache/specls` by default.
 
 `--stdio` is accepted and ignored: stdio is the only transport.
 
-## In containers
+## Documentation
 
-specls works on the system it runs in: it uses the macros of rpm, its macro path, the linter and its configuration. To
-work on the specs of another distribution, `--container IMAGE` runs specls in a container of `IMAGE`, an image of that
-distribution:
-
-```sh
-specls --container registry.fedoraproject.org/fedora:45
-```
-
-A container also keeps the code of the specs that rpm runs away from the rest of your system, and from the network. It
-doesn't protect the workspace, as below. specls uses podman, or docker when podman is not installed.
-
-At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It
-installs rpmlint, rpm-build and rpm's manual, when `IMAGE` lacks them, and fills the cache of the repositories, for the
-completion of the package names and `package-not-found`. It also installs the packages named `*-rpm-macros` or
-`*-srpm-macros`, like `python3-rpm-macros`, for the macros of the build dependencies, like `%py3_build`. specls installs
-them without their dependencies, which may be whole toolchains, like golang or R: only their macro files matter. This
-takes about a minute. specls answers the editor at once, so the editor doesn't give up, and serves the specs once the
-image is ready. Run in a terminal, the command only builds the image. specls builds the image again when `IMAGE`
-changes, like after a `podman pull`, and then removes the previous one.
-
-The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the
-host:
-
-- the root of the workspace, where the editor starts specls;
-- the files and directories of its options, like `--rpmlint-config`;
-- the directory of `--macro-cache`, so go to definition opens the macro files of the container. By default, it is a
-  directory of `~/.cache/specls` named after the derived image, as each image has its own macro files;
-- its own binary, which must be static, like those of the releases and of the VS Code extension.
-
-The container can write in these directories but the last one: specls writes the filters of the suppressed findings
-beside the specs, or in `--rpmlintrc-dir`, and the macro files in `--macro-cache`. The code of a spec that rpm runs can
-therefore change the files of the workspace, like the other specs, or those of the options. It runs as rpmlint parses
-the spec, and, whatever the linter, as `rpmspec -P` shows what rpm expands a macro to. The container is meant to
-reproduce the system of a distribution, and to protect the host from the specs, not the project. For specs you don't
-trust, use rpmcrab outside a container, where rpm doesn't run their code.
-
-There are some limits:
-
-- When the repositories of `IMAGE` don't have rpmlint, like those of XCP-ng 8.3, specls runs without linter, unless
-  `IMAGE` has it.
-- The packages of the repositories come from dnf or yum: with zypper, there are none.
-- When `IMAGE` doesn't have rpm's manual, `--spec-doc` gives it from the host.
-
-With Helix, in the `languages.toml` of the project, in `.helix`:
-
-```toml
-[language-server.specls]
-command = "specls"
-args = ["--container", "registry.fedoraproject.org/fedora:45"]
-```
-
-With VS Code, in the `.vscode/settings.json` of the project:
-
-```json
-{
-  "specls.container": "registry.fedoraproject.org/fedora:45"
-}
-```
+- [Diagnostics](docs/diagnostics.md): the linters, shellcheck, the checks of specls and what they skip.
+- [Features](docs/features.md): completion, hover, navigation, code actions and highlighting, in detail.
+- [Containers](docs/containers.md): the image, the mounts, what the container protects, and its limits.
+- [VS Code](editor/vscode/README.md): the extension and its settings.
+- [Building and releasing](docs/building.md): the static build, the grammar, the packages and the releases.
 
 ## Building
 
@@ -430,24 +200,15 @@ With VS Code, in the `.vscode/settings.json` of the project:
 cargo build --release
 ```
 
-The tree-sitter-rpmspec parser is in `grammar/`. It is generated from
-[a fork](https://gitlab.com/gleh/tree-sitter-rpmspec/-/tree/rpmls) that has the fixes of the grammar specls relies on.
-
 To build a static binary, which runs in containers of any distribution:
 
 ```sh
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-`dist/specls.spec` builds the RPM package of Fedora and openSUSE, without network. It takes the sources of a release
-and the crates of `specls-VERSION-vendor.tar.xz`, which the release workflow attaches to each release. Its `Version`
-must be the version of the release, like those of `Cargo.toml` and of the VS Code extension. COPR builds it with
-`.copr/Makefile`, which the release workflow triggers through the webhook of the `COPR_WEBHOOK` secret. OBS builds it
-with a source service, which takes the spec from `main` and downloads the sources of the release. The release workflow
-runs that service with the token of the `OBS_TOKEN` secret.
-
-`cargo xtask release VERSION` makes a release: it sets the version of the crate, of the VS Code extension and of the
-spec, with a changelog entry of git's user, runs the tests, then commits, tags and pushes to `main`.
+specls parses the specs with [tree-sitter-rpmspec](https://gitlab.com/cryptomilk/tree-sitter-rpmspec), from
+[a fork](https://gitlab.com/gleh/tree-sitter-rpmspec/-/tree/rpmls) with the fixes of the grammar that specls relies on.
+It is in `grammar/`. See [Building and releasing](docs/building.md) for the packages and the releases.
 
 ## License
 

@@ -1,0 +1,144 @@
+# Diagnostics
+
+specls reports what the linter, shellcheck and its own checks find in the specs. This page tells how each of them
+works, and when a check reports nothing. The [README](../README.md#diagnostics) gives the overview.
+
+## When specls lints
+
+The linter checks the spec 300 ms after its last change, and its findings appear on the lines they are about.
+
+- specls lints the buffer, not the file on disk, so you don't need to save the spec.
+- specls also lints all the specs of the workspace, as they are on disk, for the workspace diagnostics of the editor,
+  like Helix's `space-D`. It looks for them up to three directories deep, but not in hidden directories and `target`. It
+  lints them in the background, after the open specs.
+- specls lints the specs again when the editor reports a change of a spec, of an rpmlintrc file or of the
+  configuration. This includes changes made outside the editor, like a `git checkout`, when the editor watches the
+  files, like Helix does.
+- When the packages that a spec builds change, specls checks the other open specs again, as they may require them.
+
+## The linters
+
+rpmlint loads the rpmlintrc files beside the spec. `--rpmlint-config` and `--rpmlintrc-dir` add the configuration and
+the filters of the project. The two linters work differently:
+
+| Linter | How specls runs it | Time per spec |
+| --- | --- | --- |
+| rpmlint, the default | specls copies the buffer in a directory that links to the other files of the spec's directory, for `%include %{SOURCE1}`. rpm parses the spec, and runs its shell and Lua code. | about 0.2 s |
+| rpmcrab (`--linter rpmcrab`) | rpmcrab reads the buffer on its standard input, and rpm doesn't parse it (`--no-spec-parse`). | about 0.06 s |
+
+With `--linter none`, no linter runs. At startup, specls tells the editor which of the tools it runs it doesn't find,
+and runs neither a missing linter, as with `--linter none`, nor a missing shellcheck.
+
+## shellcheck
+
+[shellcheck](https://www.shellcheck.net/) checks the shell scripts of the spec: its build sections, like `%build`, and
+its scriptlets, but not those whose `-p` names another interpreter, like `-p <lua>`. shellcheck doesn't know rpm's
+syntax, so specls changes the scripts first:
+
+- the macros, and the variables that rpm sets, like `$RPM_BUILD_ROOT`, become words of their length. Like rpm, specls
+  leaves alone the macros that nothing defines, like the `%s` of `printf '%s'`;
+- the lines of the conditionals and of the macro definitions become empty, and so do the branches that the build skips.
+
+The findings are therefore on the lines of the spec. specls turns off those that the replaced macros make up, like the
+comparisons of constants. In the build sections, it also turns off SC2164, the `cd` without `|| exit`, as rpm runs them
+with `sh -e`.
+
+shellcheck reads the configuration of the user, like `~/.shellcheckrc` or `SHELLCHECK_OPTS="-e SC2086"`, but not the
+one of the project, as it checks copies of the scripts. When shellcheck is not installed, specls says so at startup, and
+checks no scripts. `--no-shellcheck` turns the check off.
+
+In a container, specls installs the ShellCheck of the distribution in the image. When the distribution has none, or
+one too old, like XCP-ng 8.3, specls downloads the static binary of a shellcheck release from GitHub instead, on x86_64
+and aarch64.
+
+## The checks of specls
+
+specls adds checks of its own, on what the linters don't see:
+
+| Check | What it reports |
+| --- | --- |
+| Syntax errors | An `%if` without `%endif`, an unclosed `%{`… They appear at once, before the linter. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. |
+| `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
+| `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
+| `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
+| `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
+| `unused-macro` | A `%global` or `%define` that nothing uses. specls fades it, and a code action removes it. |
+| `duplicate-dependency` | A dependency that a tag of the same kind already gives, with the same version, which rpm merges silently. The `BuildRequires` of the subpackages are those of the whole build. |
+| `file-listed-twice` | A file that the same `%files` already lists, by its path, by a directory that holds it, or by a glob. rpmbuild warns about it at the end of the build. |
+| `duplicate-locale` | A locale that a `%lang` repeats, which rpmbuild warns about too. |
+| `package-not-found` | A dependency that neither the specs of the workspace nor the packages of the repositories provide, like a typo in a name, or a package of another distribution. |
+
+### What the checks skip
+
+The patch checks skip what they can't be sure of, like sources whose macros are not simple.
+
+`undefined-macro` skips the uses it can't be sure of:
+
+- the uses under a condition, like `%{?name}` or in an `%if`;
+- the uses in the arguments of builtins, like `%{expand:}` and `%{lua:}`;
+- the uses in the changelog;
+- the names of three letters or fewer without braces, as they may be formats that rpm leaves alone, like
+  `date +%Y%m%d`;
+- the whole spec when it defines macros in other files or with code, like with `%include` or `rpm.define()`.
+
+`unused-macro` skips the macros that rpm may read: those that rpm defines, those that its macros or its Lua modules
+name, like `%{forgeurl}` for `%forgemeta`, and those that start with `_`, like `%{_lto_cflags}`. It skips the whole spec
+when it has undefined macros, as their package may read the macros of the spec, and when it defines macros in other
+files or with code. Only rpm reads the macros: a tool that reads the spec itself may still use them.
+
+The duplicates in the branches of a conditional that exclude each other, like `%if` and `%else`, are not duplicates.
+`file-listed-twice` expands the paths with the simple macros of the spec and those of rpm, and skips the paths with
+other macros. It skips `%exclude`, which is meant to repeat a path. It also skips the `%files` sections that hold the
+header of another in a conditional, as their lines may belong to either package. Its paths are those of the system
+specls runs in, like the macros: on Fedora 42 and later, `%{_sbindir}` is `/usr/bin`, so `%{_sbindir}/foo` and
+`%{_bindir}/foo` are the same file there, but not on the distributions before.
+
+### The macros and packages of the system
+
+The macros are those of the system specls runs in. specls therefore reports as undefined the macros of the packages that
+are not installed, and those given to `rpmbuild` with `--define`. When a package of the repositories defines the macro,
+like `python3-rpm-macros` defines `%py3_build`, the warning becomes a hint that names the package. specls knows these
+packages from their `rpm_macro()` provides, which the packages of Fedora, EL10 and openSUSE declare, but not those of
+EL9 or older. Like `package-not-found`, this needs a container or `--packages`, and with openSUSE, only `--packages`
+gives the packages.
+
+`package-not-found` runs only when the packages are those of the distribution of the specs: in a container, or with
+`--packages`. The repositories of the host may be those of another distribution. The check skips:
+
+- the names that the repositories don't list, like files, or that specs don't require by hand, like libraries;
+- the names with macros that are not simple;
+- the dependencies in the branches of conditionals that the build skips;
+- the whole spec when there are no packages, like in a container without the cache of its package manager.
+
+## rpm's parse warnings
+
+rpmlint has rpm parse the spec, and reports rpm's warnings as `specfile-warning`. When rpmlint doesn't run, because the
+linter is rpmcrab or none, or rpmlint isn't installed, specls reports these warnings itself. It reads them from the
+spec's text, without running its code:
+
+| Check | What it reports |
+| --- | --- |
+| `second-tag` | A `Summary`, `Group`, `License`, `Vendor`, `Distribution` or `Packager` that the package already gives, in the same language. |
+| `prereq-use`, `buildprereq-use` | The deprecated `PreReq` and `BuildPrereq` tags. |
+| `unversioned-explicit-obsoletes` | An `Obsoletes` without a version, which obsoletes all the versions of the package. |
+| `obsoletes-greater-than` | An `Obsoletes` with `>` or `>=`, which obsoletes the newer versions too. |
+| `multiple-files-sections` | A second `%files` for the same package: rpm keeps only the last one. |
+| `bogus-changelog-date` | A changelog date whose day of the week is wrong, or whose day is not in its month. Like rpm, specls stops after the first entry older than `%_changelog_trimage` before the newest one, which is two years on Fedora. |
+| `macro-in-comment` | A comment in which rpm expands a macro, like `# %global foo 1`, which defines `foo`. rpm expands them in the preamble, in `%description`, in `%files` and in `%changelog`, but not in the scripts. |
+
+specls reports each `Obsoletes` dependency, where rpm reports only the last one of its line. Like the duplicates, the tags
+and sections in the branches of a conditional that exclude each other are not repeated.
+
+## Choosing what specls reports
+
+- `--linter none` runs no linter.
+- `--no-shellcheck` checks no scripts.
+- `--no-checks` turns off the checks of specls, rpm's parse warnings included. The syntax errors and the inactive
+  branches of the conditionals are still shown.
+- `--ignore CODE` drops the findings of a code, whatever their source: a check of specls, of the linter, or of
+  shellcheck, like `unused-macro` or `SC2086`. It can be repeated.
+- A filter in an rpmlintrc file hides a finding of the linter. The code action **Suppress** writes it for you, see
+  [Code actions](features.md#code-actions).
+
+In VS Code, the settings `specls.linter`, `specls.shellcheck`, `specls.checks` and `specls.ignore` set these options.
+In the settings of a workspace, they apply to one project.
