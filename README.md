@@ -75,7 +75,8 @@ editor that speaks LSP, and comes as an extension for VS Code.
 
 At run time, specls needs `rpm`, for the macro files, and the linter: `rpmlint`, or `rpmcrab` with `--linter rpmcrab`.
 The packages of Fedora and openSUSE recommend `rpmlint`. On Tumbleweed, rpmcrab provides it, in its rpmlint
-compatibility mode.
+compatibility mode. At startup, specls asks the editor to show the tools it runs that it doesn't find: `rpm`, `rpmspec`,
+the linter and shellcheck.
 
 ### Configure your editor
 
@@ -137,8 +138,8 @@ syntax, so specls changes the scripts first:
 The findings are therefore on the lines of the spec. specls turns off those that the replaced macros make up, like the
 comparisons of constants, and, in the build sections, SC2164, the `cd` without `|| exit`: rpm runs them with `sh -e`.
 shellcheck reads the configuration of the user, like `~/.shellcheckrc` or `SHELLCHECK_OPTS="-e SC2086"`, but not the
-one of the project, as it checks copies of the scripts. When shellcheck is not installed, specls says so once in its log,
-and checks no scripts. `--no-shellcheck` turns the check off. In a container, specls installs the ShellCheck of the
+one of the project, as it checks copies of the scripts. When shellcheck is not installed, specls says so at startup, and
+checks no scripts. `--no-shellcheck` turns the check off. In a container, specls installs the ShellCheck of the
 distribution in the image. When the distribution has none, or one too old, like XCP-ng 8.3, specls downloads the static
 binary of a shellcheck release from GitHub instead, on x86_64 and aarch64.
 

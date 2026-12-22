@@ -178,6 +178,28 @@ struct Options {
     container: Option<String>,
 }
 
+/// The message naming the tools of `config` not on the `PATH`, if any. The
+/// scripts are not checked without shellcheck.
+fn missing_tools(config: &mut lint::Config) -> Option<String> {
+    let installed = |name: &str| {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| {
+                std::fs::metadata(dir.join(name))
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        })
+    };
+    let tools = ["rpm", "rpmspec", config.linter.name()].into_iter();
+    let missing: Vec<&str> =
+        tools.chain(config.shellcheck.then_some("shellcheck")).filter(|t| !installed(t)).collect();
+    config.shellcheck &= !missing.contains(&"shellcheck");
+    let (last, rest) = missing.split_last()?;
+    Some(match rest {
+        [] => format!("specls didn't find {last}: please install it."),
+        _ => format!("specls didn't find {} and {last}: please install them.", rest.join(", ")),
+    })
+}
+
 fn main() -> Result<()> {
     let mut options = Options::default();
     options.lint.shellcheck = true;
@@ -235,6 +257,10 @@ fn main() -> Result<()> {
     let params: lsp_types::InitializeParams =
         serde_json::from_value(connection.initialize(serde_json::to_value(capabilities())?)?)?;
 
+    // In one message, as an editor may show only the last one.
+    if let Some(message) = missing_tools(&mut options.lint) {
+        connection.sender.send(show_message(lsp_types::MessageType::WARNING, &message))?;
+    }
     let (jobs, receiver) = mpsc::channel();
     let sender = connection.sender.clone();
     let diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>> = Arc::default();
