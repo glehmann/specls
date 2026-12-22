@@ -158,3 +158,20 @@ fn a_duplicate_is_removed_only_while_it_is_one() {
     assert_eq!(removal(server.actions(&spec, &duplicate)).count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_spec_created_on_disk_provides_its_packages_to_the_open_ones() {
+    let dir = directory("created");
+    std::fs::write(dir.join("packages"), "bash\t5.0-1\tshell\tbash\n").unwrap();
+    let packages = dir.join("packages").display().to_string();
+    let mut server =
+        Server::start(&["--linter", "none", "--no-shellcheck", "--packages", &packages]);
+    let spec = uri(&dir.join("a.spec"));
+    server.open(&spec, "Name: a\nRequires: newprovider\n");
+    assert_eq!(with_code(&server.diagnostics(&spec, 1), "package-not-found").len(), 1);
+    std::fs::write(dir.join("b.spec"), "Name: newprovider\n").unwrap();
+    let created = json!({"changes": [{"uri": uri(&dir.join("b.spec")), "type": 1}]});
+    server.notify("workspace/didChangeWatchedFiles", created);
+    assert!(with_code(&server.diagnostics(&spec, 1), "package-not-found").is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

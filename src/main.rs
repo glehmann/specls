@@ -317,7 +317,7 @@ fn main() -> Result<()> {
     });
     // The specs of the workspace, as on disk, for its diagnostics.
     let workspace = Workspace::scan(&roots(&params), &lint_config);
-    jobs.send(Job::Files(workspace.specs()))?;
+    jobs.send(Job::Files { paths: workspace.specs(), changed: false })?;
     let watch = params.capabilities.workspace.as_ref().and_then(|w| w.did_change_watched_files);
     if watch.and_then(|w| w.dynamic_registration) == Some(true) {
         let options =
@@ -782,7 +782,7 @@ impl Server {
                     self.specs.remove(&path);
                     specs.extend(self.workspace.affected(&path, deleted, &self.lint_config));
                 }
-                self.jobs.send(Job::Files(specs))?;
+                self.jobs.send(Job::Files { paths: specs, changed: true })?;
                 return Ok(());
             }
             _ => return Ok(()),
@@ -875,7 +875,8 @@ impl Server {
                 let path = std::path::Path::new(path);
                 actions::add_filter(path, filter)?;
                 // Without waiting for the editor to report the change, if it does.
-                s.jobs.send(Job::Files(s.workspace.affected(path, false, &s.lint_config)))?;
+                let paths = s.workspace.affected(path, false, &s.lint_config);
+                s.jobs.send(Job::Files { paths, changed: true })?;
                 Ok(None)
             }),
             InlayHintRequest::METHOD => self.respond::<InlayHintRequest>(request, |s, p| {

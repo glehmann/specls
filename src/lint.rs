@@ -128,6 +128,11 @@ pub fn rpmlintrc_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The names of the packages `doc` builds.
+fn built(doc: &Document) -> Vec<String> {
+    crate::packages::Packages::of(doc).built.into_iter().map(|(name, _)| name).collect()
+}
+
 /// Work for the lint thread.
 pub enum Job {
     /// The text of an open document, linted once it stops changing.
@@ -136,7 +141,9 @@ pub enum Job {
     Close(Uri),
     /// Specs to lint as they are on disk, but those open, of which the text
     /// is: when nothing else is to lint, as the open documents come first.
-    Files(Vec<PathBuf>),
+    /// They are those of the workspace at startup, or else those that
+    /// `changed` since, of which those not seen yet are new.
+    Files { paths: Vec<PathBuf>, changed: bool },
 }
 
 /// What checks the dependencies: the packages of the repositories, and those
@@ -147,11 +154,24 @@ pub struct Dependencies {
     specs: BTreeSet<PathBuf>,
     /// The packages each spec on disk builds, as of its modification time.
     built: HashMap<PathBuf, (Option<SystemTime>, Vec<String>)>,
+    /// The packages each spec checked builds, by URI, as of its last check.
+    provided: HashMap<String, Vec<String>>,
 }
 
 impl Dependencies {
     pub fn new(repos: Arc<Mutex<crate::repos::Repos>>) -> Self {
-        Self { repos, specs: BTreeSet::new(), built: HashMap::new() }
+        Self { repos, specs: BTreeSet::new(), built: HashMap::new(), provided: HashMap::new() }
+    }
+
+    /// Whether the packages `doc` builds changed since its last check, for
+    /// the other specs to be checked again. Those of a spec checked for the
+    /// first time change when it is `new`: opened, as it may not be on disk,
+    /// or created since startup. The others are those of the workspace,
+    /// which the specs checked before them already saw on disk.
+    fn provides(&mut self, doc: &Document, new: bool) -> bool {
+        let names = built(doc);
+        let before = self.provided.insert(doc.uri.as_str().to_string(), names.clone());
+        before.as_ref() != Some(&names) && (before.is_some() || new)
     }
 
     /// The diagnostics of the dependencies of `doc` no package provides, with
@@ -162,9 +182,7 @@ impl Dependencies {
         parser: &mut tree_sitter::Parser,
         open: &HashMap<String, (Uri, i32, String)>,
     ) -> Vec<Diagnostic> {
-        let names = |doc: &Document| -> Vec<String> {
-            crate::packages::Packages::of(doc).built.into_iter().map(|(name, _)| name).collect()
-        };
+        let names = built;
         let mut built: HashSet<String> = names(doc).into_iter().collect();
         let mut open_paths = HashSet::new();
         for (uri, _, text) in open.values() {
@@ -210,6 +228,8 @@ pub fn lint_loop(
     let mut open: HashMap<String, (Uri, i32, String)> = HashMap::new();
     let mut pending: HashSet<String> = HashSet::new();
     let mut files: VecDeque<PathBuf> = VecDeque::new();
+    // The specs that changed on disk since startup, to lint.
+    let mut fresh: HashSet<PathBuf> = HashSet::new();
     let mut parser = tree_sitter::Parser::new();
     if let Err(e) = parser.set_language(&crate::RPMSPEC.into()) {
         eprintln!("specls: loading the spec grammar: {e}");
@@ -223,7 +243,8 @@ pub fn lint_loop(
                    dependencies: &mut Option<Dependencies>,
                    uri: &Uri,
                    version: Option<i32>,
-                   text: &str| {
+                   text: &str,
+                   new: bool| {
         // A bug of a check, on one spec, leaves the others checked.
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let linted = lint(uri, text, config);
@@ -233,6 +254,7 @@ pub fn lint_loop(
                 eprintln!("specls: linting {}: {e:#}", uri.as_str());
                 Vec::new()
             });
+            let mut changed = false;
             let doc =
                 Document::new(&mut parser, uri.clone(), version.unwrap_or(0), text.to_string());
             let rpm = rpm.get_or_insert_with(|| {
@@ -271,6 +293,7 @@ pub fn lint_loop(
                     }
                 }
                 if let Some(dependencies) = dependencies.as_mut().filter(|_| config.checks) {
+                    changed = dependencies.provides(&doc, new || open.contains_key(uri.as_str()));
                     dependencies.macros_of_packages(&doc, &mut diagnostics);
                     // The branches the build skips may name the packages of another distribution.
                     diagnostics.extend(
@@ -278,20 +301,36 @@ pub fn lint_loop(
                     );
                 }
             }
-            diagnostics
+            (diagnostics, changed)
         }));
         match checked {
-            Ok(diagnostics) => publish(uri.clone(), version, diagnostics),
-            Err(_) => eprintln!("specls: checking {} failed: see the panic above", uri.as_str()),
+            Ok((diagnostics, changed)) => {
+                publish(uri.clone(), version, diagnostics);
+                changed
+            }
+            Err(_) => {
+                eprintln!("specls: checking {} failed: see the panic above", uri.as_str());
+                false
+            }
         }
+    };
+    // The open specs but `checked`, to check again when the packages of a spec change, which
+    // they may require.
+    let others = |open: &HashMap<String, (Uri, i32, String)>, checked: &[String]| -> Vec<String> {
+        open.keys().filter(|key| !checked.contains(key)).cloned().collect()
     };
     loop {
         let job = if !pending.is_empty() {
             match jobs.recv_timeout(DEBOUNCE) {
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => {
-                    for (uri, version, text) in pending.drain().filter_map(|key| open.get(&key)) {
-                        run(&open, &mut dependencies, uri, Some(*version), text);
+                    let checked: Vec<String> = pending.drain().collect();
+                    let mut changed = false;
+                    for (uri, version, text) in checked.iter().filter_map(|key| open.get(key)) {
+                        changed |= run(&open, &mut dependencies, uri, Some(*version), text, true);
+                    }
+                    if changed {
+                        pending.extend(others(&open, &checked));
                     }
                     continue;
                 }
@@ -303,14 +342,24 @@ pub fn lint_loop(
                 Err(TryRecvError::Empty) => {
                     files.pop_front();
                     let Some(uri) = crate::links::file_uri(&path) else { continue };
-                    if let Some((uri, version, text)) = open.get(uri.as_str()) {
-                        run(&open, &mut dependencies, uri, Some(*version), text);
+                    let key = uri.as_str().to_string();
+                    let new = fresh.remove(&path);
+                    let changed = if let Some((uri, version, text)) = open.get(uri.as_str()) {
+                        run(&open, &mut dependencies, uri, Some(*version), text, true)
                     } else {
                         match std::fs::read_to_string(&path) {
-                            Ok(text) => run(&open, &mut dependencies, &uri, None, &text),
-                            // Gone, with its findings.
-                            Err(_) => publish(uri, None, Vec::new()),
+                            Ok(text) => run(&open, &mut dependencies, &uri, None, &text, new),
+                            // Gone, with its findings and its packages.
+                            Err(_) => {
+                                publish(uri, None, Vec::new());
+                                dependencies
+                                    .as_mut()
+                                    .is_some_and(|d| d.provided.remove(&key).is_some())
+                            }
                         }
+                    };
+                    if changed {
+                        pending.extend(others(&open, &[key]));
                     }
                     continue;
                 }
@@ -334,9 +383,12 @@ pub fn lint_loop(
                 let path = url::Url::parse(uri.as_str()).ok().and_then(|u| u.to_file_path().ok());
                 files.extend(path.filter(|p| !files.contains(p)));
             }
-            Job::Files(paths) => {
+            Job::Files { paths, changed } => {
                 if let Some(dependencies) = &mut dependencies {
                     dependencies.specs.extend(paths.iter().cloned());
+                }
+                if changed {
+                    fresh.extend(paths.iter().cloned());
                 }
                 for path in paths {
                     if !files.contains(&path) {
