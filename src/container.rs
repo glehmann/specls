@@ -25,6 +25,8 @@ use lsp_server::{Message, Response};
 /// build dependencies, like `%py3_build`. Their own dependencies may be whole toolchains, like
 /// golang or R, so they are downloaded, then installed without them: only their macro files
 /// matter. One that conflicts with the packages installed is left out.
+/// zypper stores them in the directories of their repository, whose depth depends on the
+/// distribution: openSUSE Leap has one more level than Tumbleweed.
 ///
 /// The images whose distribution has no ShellCheck, or one too old for its json1 format, like
 /// XCP-ng 8.3 with 0.3.8 in EPEL 7, get the static binary of a shellcheck release instead. The
@@ -44,7 +46,7 @@ shellcheck -f json1 -s sh /dev/null >/dev/null 2>&1 || { test -n \"$s\" \
 
 const SETUP: &str = "\
 m=/var/tmp/specls-macros; \
-macros() { for f in $m/*.rpm $m/*/*/*.rpm; do test -e $f && { rpm -i --nodeps --noscripts $f || true; }; done; \
+macros() { for f in $m/*.rpm $m/*/*/*.rpm $m/*/*/*/*.rpm; do test -e $f && { rpm -i --nodeps --noscripts $f || true; }; done; \
   rm -rf $m; }; \
 if command -v dnf >/dev/null; then for p in $need; do dnf -y install $p || true; done \
   && { test -e /usr/share/doc/rpm/spec.md || dnf -y --setopt=tsflags= reinstall rpm || true; } \
