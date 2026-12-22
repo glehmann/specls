@@ -130,7 +130,7 @@ Use the image of the distribution you target:
 | XCP-ng 8.3 | `ghcr.io/xcp-ng/xcp-ng-build-env:8.3` |
 
 specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.3 has no rpmlint package. On
-AlmaLinux, Rocky Linux and CentOS Stream, many build dependencies, and rpmlint on version 10, come from EPEL and CRB.
+AlmaLinux, Rocky Linux and CentOS Stream, many build dependencies come from EPEL and CRB.
 See [how to enable them](https://github.com/glehmann/specls/blob/main/docs/containers.md#epel-and-crb).
 
 The first run takes about a minute. specls builds a reusable image with Fedora's RPM macros, manual, linters and

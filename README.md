@@ -145,7 +145,7 @@ Use the image of the distribution you target:
 | XCP-ng 8.3 | `ghcr.io/xcp-ng/xcp-ng-build-env:8.3` |
 
 specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.3 has no rpmlint package. On
-AlmaLinux, Rocky Linux and CentOS Stream, many build dependencies, and rpmlint on version 10, come from EPEL and CRB.
+AlmaLinux, Rocky Linux and CentOS Stream, many build dependencies come from EPEL and CRB.
 See [how to enable them](docs/containers.md#epel-and-crb).
 
 You'll need Podman or Docker and a static specls binary. The releases and the VS Code extension include one.

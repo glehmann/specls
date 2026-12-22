@@ -22,6 +22,9 @@ use serde_json::{Value, json};
 /// repositories, like rpmlint with XCP-ng 8.3, not to keep the others out: specls then runs
 /// without it.
 ///
+/// EL10 has rpmlint only in EPEL, which needs CRB. They are enabled just to install it: the
+/// dependencies of the specs are checked against the repositories that the image enables.
+///
 /// The packages of macros, named `*-rpm-macros` or `*-srpm-macros`, define the macros of the
 /// build dependencies, like `%py3_build`. Their own dependencies may be whole toolchains, like
 /// golang or R, so they are downloaded, then installed without them: only their macro files
@@ -52,7 +55,10 @@ const SETUP: &str = "\
 m=/var/tmp/specls-macros; \
 macros() { for f in $m/*.rpm $m/*/*/*.rpm $m/*/*/*/*.rpm; do test -e $f && { rpm -i --nodeps --noscripts $f || true; }; done; \
   rm -rf $m; }; \
+epel() { ! command -v rpmlint >/dev/null && ! rpm -q epel-release >/dev/null && dnf -y install epel-release \
+  && { dnf -y --enablerepo=crb install rpmlint || true; dnf -y remove epel-release; }; }; \
 if command -v dnf >/dev/null; then for p in $need; do dnf -y install $p || true; done \
+  && { case $need in *rpmlint*) epel || true;; esac; } \
   && { test -e /usr/share/doc/rpm/spec.md || dnf -y --setopt=tsflags= reinstall rpm || true; } \
   && { dnf download --help >/dev/null 2>&1 || dnf -y install 'dnf-command(download)' || true; } \
   && { dnf download --destdir $m \

@@ -31,8 +31,9 @@ shellcheck release from GitHub, on x86_64 and aarch64, and checks its checksum. 
 ## EPEL and CRB
 
 The images of AlmaLinux, Rocky Linux and CentOS Stream don't enable EPEL, nor all of them CRB, the repositories of many
-build dependencies. Without them, specls reports these dependencies with `package-not-found`. rpmlint is also in EPEL on
-version 10. To enable both, build an image from this `Containerfile`:
+build dependencies. Without them, specls reports these dependencies with `package-not-found`. On version 10, specls
+enables them only to install rpmlint, which is in EPEL. If you build with them, make an image that enables both from
+this `Containerfile`:
 
 ```dockerfile
 FROM docker.io/library/almalinux:10
