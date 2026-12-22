@@ -28,6 +28,22 @@ after a `podman pull`, and then removes the previous one.
 When the distribution has no ShellCheck, or one too old, like XCP-ng 8.3, specls downloads the static binary of a
 shellcheck release from GitHub, on x86_64 and aarch64, and checks its checksum. `--no-shellcheck` installs none.
 
+## EPEL and CRB
+
+The images of AlmaLinux, Rocky Linux and CentOS Stream don't enable EPEL, nor all of them CRB, the repositories of many
+build dependencies. Without them, specls reports these dependencies with `package-not-found`. rpmlint is also in EPEL on
+version 10. To enable both, build an image from this `Containerfile`:
+
+```dockerfile
+FROM docker.io/library/almalinux:10
+RUN dnf -y install epel-release 'dnf-command(config-manager)' && dnf config-manager --set-enabled crb
+```
+
+```sh
+podman build -t almalinux-epel:10 .
+specls --container localhost/almalinux-epel:10
+```
+
 ## What the container sees
 
 The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the

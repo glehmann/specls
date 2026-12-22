@@ -121,9 +121,17 @@ Use the image of the distribution you target:
 | Fedora 45 | `registry.fedoraproject.org/fedora:45` |
 | openSUSE Tumbleweed | `registry.opensuse.org/opensuse/tumbleweed:latest` |
 | openSUSE Leap 16.1 | `registry.opensuse.org/opensuse/leap:16.1` |
+| Mageia 10 | `docker.io/library/mageia:10` |
+| AlmaLinux 10 | `docker.io/library/almalinux:10` |
+| Rocky Linux 10 | `quay.io/rockylinux/rockylinux:10` |
+| CentOS Stream 10 | `quay.io/centos/centos:stream10` |
+| Amazon Linux 2023 | `public.ecr.aws/amazonlinux/amazonlinux:2023` |
+| openEuler 24.03 LTS | `docker.io/openeuler/openeuler:24.03-lts-sp4` |
 | XCP-ng 8.3 | `ghcr.io/xcp-ng/xcp-ng-build-env:8.3` |
 
-specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.3 has no rpmlint package.
+specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.3 has no rpmlint package. On
+AlmaLinux, Rocky Linux and CentOS Stream, many build dependencies, and rpmlint on version 10, come from EPEL and CRB.
+See [how to enable them](https://github.com/glehmann/specls/blob/main/docs/containers.md#epel-and-crb).
 
 The first run takes about a minute. specls builds a reusable image with Fedora's RPM macros, manual, linters and
 repository cache. You can then hover over a macro to see how Fedora expands it and check whether your workspace or
