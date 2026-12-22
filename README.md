@@ -81,9 +81,10 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
 - **Static binary:** Download the binary for your architecture from the [releases](https://github.com/glehmann/specls/releases).
   Use this build if you plan to run specls with `--container`.
 
-specls uses `rpm` to read system macros and `rpmspec` for macro expansion. Install ShellCheck
-to check shell scripts. The Fedora and openSUSE packages also recommend rpmlint. If a tool is missing, specls tells
-you at startup and continues without it.
+specls uses `rpm` to read system macros. Outside a container, you can also install these optional tools: ShellCheck to
+check shell scripts, rpmlint or rpmcrab for more diagnostics, and `rpmspec`, from `rpm-build`, for macro expansion.
+With `--container`, specls installs ShellCheck, rpmlint and `rpm-build` in the image for you. The Fedora and openSUSE
+packages recommend rpmlint. If a tool that specls needs is missing, it tells you at startup and continues without it.
 
 ### Configure your editor
 
