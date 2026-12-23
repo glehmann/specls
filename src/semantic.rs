@@ -58,8 +58,12 @@ fn token(capture: &str) -> Option<Token> {
         "operator" | "keyword.operator" => (SemanticTokenType::OPERATOR, None),
         // The names of the macros defined.
         "keyword.macro" => (SemanticTokenType::MACRO, Some(SemanticTokenModifier::DECLARATION)),
-        c if c.starts_with("keyword") || c == "constant.builtin" => {
-            (SemanticTokenType::KEYWORD, None)
+        c if c.starts_with("keyword") => (SemanticTokenType::KEYWORD, None),
+        // The builtins, like the autosetup of %autosetup. Mitos maps a
+        // variable of the default library to variable.builtin, the scope
+        // that its own queries give them.
+        "constant.builtin" => {
+            (SemanticTokenType::VARIABLE, Some(SemanticTokenModifier::DEFAULT_LIBRARY))
         }
         "function.macro" | "constant.macro" => (SemanticTokenType::MACRO, None),
         "function" => (SemanticTokenType::FUNCTION, None),
@@ -269,6 +273,8 @@ BuildRequires: pkgconfig(glib-2.0) >= 2
 # é %{ver}
 %build
 make %{?_smp_mflags} V=%{ver}
+%prep
+%autosetup -p1
 ",
         );
         let has = |line, word: &str, kind: &str| {
@@ -286,6 +292,10 @@ make %{?_smp_mflags} V=%{ver}
         has(4, "%build", "namespace");
         has(5, "_smp_mflags", "macro");
         has(5, "ver", "macro");
+        has(7, "autosetup", "variable");
+        let library = 1
+            << MODIFIERS.iter().position(|m| *m == SemanticTokenModifier::DEFAULT_LIBRARY).unwrap();
+        assert_eq!(token("constant.builtin").map(|(_, bits)| bits), Some(library));
         // The shell code itself is left to the editor's grammar.
         assert!(!tokens.iter().any(|(_, _, w, _)| w.contains("make")), "{tokens:?}");
     }
