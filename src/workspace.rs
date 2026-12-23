@@ -23,7 +23,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// The specs under `roots`, but in hidden directories and `target`.
+    /// The specs under `roots`, but in the directories `is_skipped()` tells.
     pub fn scan(roots: &[PathBuf], config: &lint::Config) -> Self {
         let mut specs = BTreeSet::new();
         for root in roots {
@@ -80,6 +80,8 @@ impl Workspace {
         if name.ends_with(".spec") {
             if deleted {
                 self.specs.remove(path);
+            } else if !self.specs.contains(path) && self.in_skipped_dir(path) {
+                return Vec::new();
             } else {
                 self.specs.insert(path.to_path_buf());
             }
@@ -108,6 +110,19 @@ impl Workspace {
         }
         Vec::new()
     }
+
+    fn in_skipped_dir(&self, path: &Path) -> bool {
+        self.roots.iter().find_map(|root| path.parent()?.strip_prefix(root).ok()).is_some_and(
+            |dir| dir.components().any(|c| is_skipped(&c.as_os_str().to_string_lossy())),
+        )
+    }
+}
+
+/// Whether the specs of the directories named `name` are left out: the hidden
+/// ones, and those of the builds of cargo and rpmbuild, where the sources of a
+/// package may have specs of their own.
+fn is_skipped(name: &str) -> bool {
+    name.starts_with('.') || ["target", "BUILD", "BUILDROOT"].contains(&name)
 }
 
 fn find_specs(dir: &Path, depth: usize, specs: &mut BTreeSet<PathBuf>) {
@@ -115,14 +130,11 @@ fn find_specs(dir: &Path, depth: usize, specs: &mut BTreeSet<PathBuf>) {
     for entry in entries.flatten() {
         let (path, name) = (entry.path(), entry.file_name());
         let name = name.to_string_lossy();
-        if name.starts_with('.') {
-            continue;
-        }
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            if depth > 0 && name != "target" {
+            if depth > 0 && !is_skipped(&name) {
                 find_specs(&path, depth - 1, specs);
             }
-        } else if name.ends_with(".spec") {
+        } else if name.ends_with(".spec") && !name.starts_with('.') {
             specs.insert(path);
         }
     }
@@ -136,13 +148,15 @@ mod tests {
     fn specs_are_found_and_linted_again_with_what_they_depend_on() {
         let dir = std::env::temp_dir().join(format!("specls-workspace-{}", std::process::id()));
         let root = dir.join("project");
-        for d in ["base/foo", "base/bar", ".build/work/foo", "lint", "a/b/c/d"] {
+        for d in ["base/foo", "base/bar", ".build/work/foo", "BUILD/foo-1.0", "lint", "a/b/c/d"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         for f in ["base/foo/foo.spec", "base/bar/bar.spec", ".build/work/foo/foo.spec"] {
             std::fs::write(root.join(f), "").unwrap();
         }
         std::fs::write(root.join("a/b/c/d/deep.spec"), "").unwrap();
+        let unpacked = root.join("BUILD/foo-1.0/foo.spec");
+        std::fs::write(&unpacked, "").unwrap();
         // The configuration through a link, as some build tools give it.
         std::fs::write(root.join("lint/rpmlint.toml"), "").unwrap();
         std::fs::create_dir_all(dir.join("config")).unwrap();
@@ -155,7 +169,7 @@ mod tests {
         };
         let mut ws = Workspace::scan(std::slice::from_ref(&root), &config);
         let (foo, bar) = (root.join("base/foo/foo.spec"), root.join("base/bar/bar.spec"));
-        // Not in hidden directories, nor too deep.
+        // Not in hidden directories, nor in those of the builds, nor too deep.
         assert_eq!(ws.specs(), [bar.clone(), foo.clone()]);
         assert!(ws.watchers().iter().any(|w| matches!(&w.glob_pattern,
             GlobPattern::String(g) if g.ends_with("project/lint/rpmlint.toml"))));
@@ -170,6 +184,11 @@ mod tests {
         ws.affected(&baz, true, &config);
         assert_eq!(ws.specs().len(), 2);
         assert!(ws.affected(&root.join("README.md"), false, &config).is_empty());
+        // A spec that a build unpacks is left out, unless it is open.
+        assert!(ws.affected(&unpacked, false, &config).is_empty());
+        assert_eq!(ws.specs().len(), 2);
+        ws.add(unpacked.clone());
+        assert_eq!(ws.affected(&unpacked, false, &config), [unpacked]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

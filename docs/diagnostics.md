@@ -9,8 +9,9 @@ The linter checks the spec 300 ms after its last change, and its findings appear
 
 - specls lints the buffer, not the file on disk, so you don't need to save the spec.
 - specls also lints all the specs of the workspace, as they are on disk, for the workspace diagnostics of the editor,
-  like Helix's `space-D`. It looks for them up to three directories deep, but not in hidden directories and `target`. It
-  lints them in the background, after the open specs.
+  like Helix's `space-D`. It lints them in the background, after the open specs. It looks for them up to three
+  directories deep, but not in hidden directories, nor in `target`, `BUILD` and `BUILDROOT`, where builds unpack the
+  sources.
 - specls lints the specs again when the editor reports a change of a spec, of an rpmlintrc file or of the
   configuration. This includes changes made outside the editor, like a `git checkout`, when the editor watches the
   files, like Helix does.
