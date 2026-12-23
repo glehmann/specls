@@ -37,7 +37,8 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
 - **Complete your spec.** Get suggestions for tags, sections, macros, architectures and package names. Type
   `%autosetup -` to see which options the macro accepts.
 - **Trace a macro.** See its value inline and jump to its definition in your spec or RPM's system macro files.
-- **Follow dependencies across specs.** Find the packages your workspace builds and the specs that depend on them.
+- **Follow dependencies across specs.** Find the packages [your workspace](#choosing-a-workspace) builds and the specs
+  that depend on them.
 - **See what the build skips.** specls fades inactive `%if` branches. Hover over one to find out why.
 - **Rename a subpackage.** Update its sections and dependencies throughout the spec in one edit.
 - **Apply quick fixes.** Declare patch files, remove duplicate entries or escape a macro in `%changelog`.
@@ -120,6 +121,35 @@ standard input and output.
 
 Open [docs/demo.spec](docs/demo.spec) and hover over `%{version}` in `Source0`. You should see `1.10.0`.
 Then try the quick fix on the second `BuildRequires: gcc` line, or type `%{` to see which macros are available.
+
+## Choosing a workspace
+
+Open the directory that contains the packages you want to work on. This can be a single repository or the parent
+directory of several repositories, like `rpms/` here:
+
+```
+rpms/
+├── curl/SPECS/curl.spec
+├── openssl/SPECS/openssl.spec
+└── zlib/zlib.spec
+```
+
+- In **VS Code**, run `code rpms`.
+- For **Helix**, mark `rpms/` as the workspace root by creating an empty `.helix` directory there:
+
+  ```sh
+  cd rpms
+  mkdir -p .helix
+  hx .
+  ```
+
+specls now checks all three specs, even if you only open `curl.spec`. Try Go to Definition on `openssl-devel`
+in a `BuildRequires` line to jump to `openssl.spec`. Go to References lists the specs that depend on `openssl-devel`.
+
+specls reads unopened specs from disk. If your `openssl` checkout is out of date, update it or open just `rpms/curl/`.
+
+At startup, specls looks for `.spec` files up to three directories below the workspace root. It skips hidden
+directories and the build directories `target`, `BUILD` and `BUILDROOT`.
 
 ## In containers
 

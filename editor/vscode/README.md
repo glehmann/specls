@@ -78,6 +78,20 @@ Open a `.spec` file and type `%{` to see the available macros. Hover over `%{ver
 The server restarts automatically when you change a specls setting. To restart it manually, run
 **specls: Restart the server** from the Command Palette.
 
+## Choosing a workspace
+
+If you keep all your specs in one repository, open its folder in VS Code. If you have separate repositories such as
+`rpms/curl/` and `rpms/openssl/`, use **File > Open Folder** to open `rpms/`.
+
+The Problems view shows errors and warnings for both repositories, even if you only open `curl.spec`.
+Place the cursor on `openssl-devel` in a `BuildRequires` line. Press `F12` to jump to `openssl.spec` or
+`Shift+F12` to see which specs depend on `openssl-devel`.
+
+specls reads unopened specs from disk. If your `openssl` checkout is out of date, update it or open just `rpms/curl/`.
+
+If you use `specls.container`, open the parent folder. In a multi-root workspace, the container can only see the
+first folder.
+
 ## Settings
 
 | Setting | Default | What it does |
