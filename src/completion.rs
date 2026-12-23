@@ -9,7 +9,8 @@ use lsp_types::{
 use crate::document::Document;
 use crate::hover::{Manual, manual_key};
 use crate::macros;
-use crate::repos::Available;
+use crate::packages::Built;
+use crate::repos::{Available, Package};
 
 /// The tags whose values name packages: the dependencies, but `Provides`.
 const DEPENDENCY_TAGS: &[&str] = &[
@@ -513,7 +514,7 @@ pub fn dependency_typed(doc: &Document, position: Position) -> Option<(Range, St
 pub fn packages(
     range: Range,
     typed: &str,
-    ours: &[String],
+    ours: &[Built],
     available: &Available,
 ) -> CompletionList {
     let item = |label: &str, detail: String, sort: &str| CompletionItem {
@@ -525,19 +526,29 @@ pub fn packages(
         text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(range, label.to_string()))),
         ..Default::default()
     };
-    let ours = ours.iter().filter(|name| name.starts_with(typed));
-    let mut items: Vec<CompletionItem> =
-        ours.clone().map(|name| item(name, "built by the workspace".into(), "0")).collect();
-    let mut theirs =
-        available.starting_with(typed).filter(|(name, _)| !ours.clone().any(|o| o == name));
-    items.extend(theirs.by_ref().take(PACKAGES).map(|(name, package)| {
-        let detail = if name == package.name {
-            format!("{} {}", package.evr, package.summary)
+    let detail = |name: &str, Package { name: package, evr, summary }: &Package| {
+        if name == package {
+            format!("{evr} {summary}").trim().to_string()
         } else {
-            format!("{} {}: {}", package.name, package.evr, package.summary)
-        };
-        item(name, detail, "1")
-    }));
+            format!("{package} {evr}: {summary}")
+        }
+    };
+    let ours = ours.iter().filter(|b| b.name.starts_with(typed));
+    let mut items: Vec<CompletionItem> = ours
+        .clone()
+        .map(|b| {
+            let detail = format!("built by the workspace: {}", detail(&b.name, &b.package));
+            item(&b.name, detail, "0")
+        })
+        .collect();
+    let mut theirs =
+        available.starting_with(typed).filter(|(name, _)| !ours.clone().any(|b| b.name == *name));
+    items.extend(
+        theirs
+            .by_ref()
+            .take(PACKAGES)
+            .map(|(name, package)| item(name, detail(name, package), "1")),
+    );
     CompletionList { is_incomplete: theirs.next().is_some(), items }
 }
 
@@ -570,6 +581,7 @@ pub fn next_numbers(doc: &Document) -> [(&'static str, u32); 2] {
 mod tests {
     use super::*;
     use crate::document::tests::doc;
+    use crate::packages::Packages;
 
     const SPEC: &str = "\
 %global srcname foo
@@ -606,10 +618,14 @@ BuildRequires:pkg
 %description
 Requires: gl
 ");
+        let ours = Packages::of(&doc("Name: glib-ours\nVersion: 3\nSummary: Ours\n")).built;
+        let list = packages(Range::default(), "glib", &ours, &available);
+        let details: Vec<String> = list.items.into_iter().filter_map(|i| i.detail).collect();
+        assert_eq!(details, ["built by the workspace: 3 Ours", "2.84 GLib", "2.41 libc"]);
         let labels = |line, character| -> Option<Vec<String>> {
             let (range, typed) = dependency_typed(&d, Position::new(line, character))?;
             assert_eq!(range.end.character - range.start.character, typed.len() as u32);
-            let list = packages(range, &typed, &["glib-ours".into()], &available);
+            let list = packages(range, &typed, &ours, &available);
             Some(list.items.into_iter().map(|i| i.label).collect())
         };
         let all = Some(vec!["glib-ours".to_string(), "glib2-devel".into(), "glibc".into()]);

@@ -63,7 +63,7 @@ use tree_sitter_language::LanguageFn;
 use document::Document;
 use hover::Manual;
 use lint::Job;
-use packages::Packages;
+use packages::{Built, Packages};
 use repos::Repos;
 use sysmacros::SystemMacros;
 use workspace::Workspace;
@@ -150,12 +150,12 @@ impl Spec {
             .unwrap_or_default();
         let mut symbols = outline::flat_symbols(doc, &container);
         #[allow(deprecated)]
-        symbols.extend(packages.built.iter().map(|(name, range)| lsp_types::SymbolInformation {
-            name: name.clone(),
+        symbols.extend(packages.built.iter().map(|b| lsp_types::SymbolInformation {
+            name: b.name.clone(),
             kind: lsp_types::SymbolKind::PACKAGE,
             tags: None,
             deprecated: None,
-            location: Location::new(doc.uri.clone(), *range),
+            location: Location::new(doc.uri.clone(), b.range),
             container_name: Some(container.clone()),
         }));
         Self { packages, symbols }
@@ -593,11 +593,11 @@ impl Server {
             Packages::of(doc).at(position).map(|(name, required)| (name.to_string(), required))
         {
             // What the repositories have, for a package the workspace does not build.
-            if self.package_locations(&name, true, false).is_empty()
-                && let Some(text) = self.repos().available().describe(&name)
-            {
-                parts.push(text);
+            let ours = self.describe_built(&name);
+            if ours.is_empty() {
+                parts.extend(self.repos().available().describe(&name));
             }
+            parts.extend(ours);
         }
         Ok((!parts.is_empty()).then(|| Hover {
             contents: HoverContents::Markup(MarkupContent {
@@ -634,14 +634,34 @@ impl Server {
         all
     }
 
-    /// The names of the packages the workspace builds, sorted.
-    fn built_names(&mut self) -> Vec<String> {
-        let specs = self.workspace_specs();
-        let mut names: Vec<String> =
-            specs.into_iter().flat_map(|s| s.packages.built).map(|(name, _)| name).collect();
-        names.sort();
-        names.dedup();
-        names
+    /// The names the workspace builds, sorted, each once: a package wins over
+    /// the provides of the same name.
+    fn built(&mut self) -> Vec<Built> {
+        let mut built: Vec<Built> =
+            self.workspace_specs().into_iter().flat_map(|s| s.packages.built).collect();
+        built.sort_by_cached_key(|b| (b.name.clone(), !b.is_package(), b.package.name.clone()));
+        built.dedup_by(|a, b| a.name == b.name);
+        built
+    }
+
+    /// What the packages of the workspace called `name`, or else those
+    /// providing it, are, in Markdown.
+    fn describe_built(&mut self, name: &str) -> Vec<String> {
+        let mut found: Vec<(bool, String)> = Vec::new();
+        for Spec { packages, .. } in self.workspace_specs() {
+            let spec = links::uri_path(&packages.uri)
+                .map(|path| self.workspace.relative(&path))
+                .unwrap_or_default();
+            let named = packages.built.iter().filter(|b| b.name == name);
+            found.extend(named.map(|b| (b.is_package(), b.describe(&spec))));
+        }
+        if found.iter().any(|(package, _)| *package) {
+            found.retain(|(package, _)| *package);
+        }
+        let mut texts: Vec<String> = found.into_iter().map(|(_, text)| text).collect();
+        texts.sort();
+        texts.dedup();
+        texts
     }
 
     /// The locations of the package `name` in the workspace: where it is
@@ -649,14 +669,12 @@ impl Server {
     fn package_locations(&mut self, name: &str, built: bool, required: bool) -> Vec<Location> {
         let mut locations = Vec::new();
         for Spec { packages, .. } in self.workspace_specs() {
-            let lists = [(built, &packages.built), (required, &packages.required)];
-            for (_, list) in lists.into_iter().filter(|(wanted, _)| *wanted) {
-                locations.extend(
-                    list.iter()
-                        .filter(|(n, _)| n == name)
-                        .map(|(_, range)| Location::new(packages.uri.clone(), *range)),
-                );
-            }
+            let built = packages.built.iter().filter(|b| built && b.name == name).map(|b| b.range);
+            let required =
+                packages.required.iter().filter(|(n, _)| required && n == name).map(|(_, r)| *r);
+            locations.extend(
+                built.chain(required).map(|range| Location::new(packages.uri.clone(), range)),
+            );
         }
         locations
     }
@@ -959,7 +977,7 @@ impl Server {
                 if let Some((range, typed)) =
                     completion::dependency_typed(s.doc(&p.text_document.uri)?, p.position)
                 {
-                    let ours = s.built_names();
+                    let ours = s.built();
                     let list = completion::packages(range, &typed, &ours, s.repos().available());
                     return Ok(Some(CompletionResponse::List(list)));
                 }

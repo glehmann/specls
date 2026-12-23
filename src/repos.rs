@@ -28,6 +28,7 @@ const UNOFFERED: &[&str] = &[
     "rtld",
 ];
 
+#[derive(Clone)]
 pub struct Package {
     pub name: String,
     pub evr: String,

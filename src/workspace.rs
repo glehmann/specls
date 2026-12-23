@@ -15,6 +15,7 @@ use crate::lint;
 const DEPTH: usize = 3;
 
 pub struct Workspace {
+    roots: Vec<PathBuf>,
     specs: BTreeSet<PathBuf>,
     /// The configuration files of the linter, resolved, as the editor
     /// reports the changes of the files links point to.
@@ -38,7 +39,14 @@ impl Workspace {
             .filter(|path| path.extension().is_some_and(|e| e == "toml"))
             .filter_map(|path| path.canonicalize().ok())
             .collect();
-        Self { specs, configs }
+        Self { roots: roots.to_vec(), specs, configs }
+    }
+
+    /// The path of `spec` in the workspace, or its name out of it.
+    pub fn relative(&self, spec: &Path) -> String {
+        let inside = self.roots.iter().find_map(|root| spec.strip_prefix(root).ok());
+        let path = inside.or_else(|| spec.file_name().map(Path::new)).unwrap_or(spec);
+        path.to_string_lossy().into_owned()
     }
 
     pub fn specs(&self) -> Vec<PathBuf> {

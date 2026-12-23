@@ -41,8 +41,10 @@ Hover shows:
   `--expand` and `--no-expand` choose. Outside a container, the hover says that it shows the expansion of the rpm of
   this system, which may not be the one of the distribution of the spec. When specls doesn't expand the macros by
   default, the hover tells how to, if the spec's simple macros don't resolve the macro;
-- the version and summary of a dependency that the workspace doesn't build, or of the package that provides it, like
-  `pkgconfig(glib-2.0)`.
+- the version and summary of a dependency, or of the package that provides it, like `pkgconfig(glib-2.0)`. For the
+  packages the workspace builds, they come from the tags of their spec, which the hover names, as in the editor when it
+  is open. Only the spec's simple macros are resolved: the release comes without its `%{?dist}`, and a version or a
+  release using another macro is left out.
 
 The inlay hints show the values of the spec's simple macros where they are used, like `%{version} = 1.2`. specls
 resolves them from the one-line definitions and the tags of the spec, without running its code.

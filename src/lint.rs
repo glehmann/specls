@@ -144,7 +144,7 @@ pub fn rpmlintrc_files(dir: &Path) -> Vec<PathBuf> {
 
 /// The names of the packages `doc` builds.
 fn built(doc: &Document) -> Vec<String> {
-    crate::packages::Packages::of(doc).built.into_iter().map(|(name, _)| name).collect()
+    crate::packages::Packages::of(doc).built.into_iter().map(|b| b.name).collect()
 }
 
 /// Work for the lint thread.

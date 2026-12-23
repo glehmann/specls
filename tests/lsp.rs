@@ -18,6 +18,11 @@ struct Server {
 
 impl Server {
     fn start(args: &[&str]) -> Self {
+        Self::start_in(Value::Null, args)
+    }
+
+    /// Start it with the workspace at the URI `root`, if any.
+    fn start_in(root: Value, args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_specls"))
             .args(args)
             .stdin(Stdio::piped())
@@ -52,7 +57,7 @@ impl Server {
             }
         });
         let mut server = Self { child, stdin, messages, id: 0 };
-        server.request("initialize", json!({"capabilities": {}, "rootUri": null}));
+        server.request("initialize", json!({"capabilities": {}, "rootUri": root}));
         server.notify("initialized", json!({}));
         server
     }
@@ -173,5 +178,29 @@ fn a_spec_created_on_disk_provides_its_packages_to_the_open_ones() {
     let created = json!({"changes": [{"uri": uri(&dir.join("b.spec")), "type": 1}]});
     server.notify("workspace/didChangeWatchedFiles", created);
     assert!(with_code(&server.diagnostics(&spec, 1), "package-not-found").is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_dependency_the_workspace_builds_is_described_from_its_spec() {
+    let dir = directory("described");
+    std::fs::create_dir_all(dir.join("base/b")).unwrap();
+    std::fs::write(dir.join("packages"), "b-libs\t9-9\tupstream\t\n").unwrap();
+    let b = "Name: b\nVersion: 1\nRelease: 2\nSummary: B\n%package libs\nSummary: Old\n";
+    std::fs::write(dir.join("base/b/b.spec"), b).unwrap();
+    let packages = dir.join("packages").display().to_string();
+    let args = ["--linter", "none", "--no-shellcheck", "--packages", &packages];
+    let mut server = Server::start_in(json!(uri(&dir)), &args);
+    let spec = uri(&dir.join("a.spec"));
+    server.open(&spec, "Name: a\nRequires: b-libs\n");
+    let hover = json!({"textDocument": {"uri": spec}, "position": {"line": 1, "character": 12}});
+    let text = |server: &mut Server| {
+        let result = server.request("textDocument/hover", hover.clone());
+        result["contents"]["value"].as_str().unwrap_or_default().to_string()
+    };
+    assert!(text(&mut server).ends_with("`b-libs` 1-2, built by `base/b/b.spec`\n\nOld"));
+    // The text of the editor wins over the file.
+    server.open(&uri(&dir.join("base/b/b.spec")), &b.replace("Old", "New"));
+    assert!(text(&mut server).ends_with("`b-libs` 1-2, built by `base/b/b.spec`\n\nNew"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
