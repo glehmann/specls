@@ -14,7 +14,7 @@ include = ["/src", "/grammar", "/build.rs", "/README.md", "/LICENSE"]
 members = ["xtask"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 
 [dependencies]
 anyhow = "1.0.105"

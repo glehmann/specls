@@ -2,7 +2,7 @@
   "name": "specls",
   "displayName": "specls",
   "description": "Catch mistakes in RPM spec files as you type. Complete, navigate and refactor specs for Fedora, openSUSE, Mageia and more.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "specls",
   "author": "Gaëtan Lehmann",
   "license": "MIT",
