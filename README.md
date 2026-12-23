@@ -114,6 +114,42 @@ comment-token = "#"
 language-servers = ["specls"]
 ```
 
+For **Neovim** 0.12 or later, add this to `init.lua`. Neovim has no filetype for RPM's macro files, so the first
+lines give them one:
+
+```lua
+vim.filetype.add({
+  filename = { ['.rpmmacros'] = 'rpmmacros' },
+  pattern = {
+    ['.*/rpm/.*'] = function(path)
+      local name = vim.fs.basename(path)
+      if name == 'macros' or name:match('^macros%.') then return 'rpmmacros' end
+    end,
+  },
+})
+
+vim.lsp.config('specls', { cmd = { 'specls' }, filetypes = { 'spec', 'rpmmacros' } })
+vim.lsp.enable('specls')
+```
+
+- To run rpmlint on trusted specs, use `cmd = { 'specls', '--linter', 'rpmlint' }`.
+- To see macro values inline, add `vim.lsp.inlay_hint.enable()`.
+
+If you color your specs with [tree-sitter-rpmspec](https://gitlab.com/cryptomilk/tree-sitter-rpmspec), turn off the
+semantic tokens of specls in the specs. specls builds them from the same grammar, so they would only change some colors
+a moment after you open a spec. The macro files keep them, because no grammar colors them:
+
+```lua
+vim.api.nvim_create_autocmd('LspAttach', {
+  callback = function(args)
+    local client = vim.lsp.get_client_by_id(args.data.client_id)
+    if client.name == 'specls' and vim.bo[args.buf].filetype == 'spec' then
+      vim.lsp.semantic_tokens.enable(false, { bufnr = args.buf })
+    end
+  end,
+})
+```
+
 In **other editors**, configure the LSP client to start `specls` for `.spec` files and RPM macro files. It uses
 standard input and output.
 
