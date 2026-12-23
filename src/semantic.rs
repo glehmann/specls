@@ -287,6 +287,7 @@ make %{?_smp_mflags} V=%{ver}
         has(1, "BuildRequires:", "type");
         has(1, "glib-2.0", "parameter");
         has(1, ">=", "operator");
+        has(2, "global", "keyword");
         has(2, "ver", "macro");
         has(3, "# é %{ver}", "comment");
         has(4, "%build", "namespace");

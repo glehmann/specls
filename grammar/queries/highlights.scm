@@ -233,12 +233,11 @@
 
 (macro_definition
   "%" @punctuation.special
-  ["define" "global"] @constant.builtin
+  ["define" "global"] @keyword.directive.define
   name: (identifier) @keyword.macro)
 
 (macro_undefinition
   "%" @punctuation.special
-  (builtin) @constant.builtin
   (identifier) @keyword.macro)
 
 ; -----------------------------------------------------------------------------
@@ -318,6 +317,11 @@
 
 (special_variable_name) @constant
 (builtin) @constant.builtin
+
+; The undefine of %undefine is a directive like define, not a builtin
+; like the others. Its pattern comes after theirs, so that it wins.
+(macro_undefinition
+  (builtin) @keyword.directive.define)
 
 ; =============================================================================
 ; CONDITIONALS

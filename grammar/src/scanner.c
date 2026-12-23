@@ -107,12 +107,12 @@ enum TokenType {
     SECTION_INSTALL,                /**< %install with word boundary */
     SECTION_CHECK,                  /**< %check with word boundary */
     SECTION_CLEAN,                  /**< %clean with word boundary */
-    /* Zero-width marker before a macro definition line in text content */
-    TEXT_MACRO_DEFINITION_START, /**< Before %define/%global/%undefine at line
-                                    start inside text */
     /* Zero-width marker before a macro joined to the previous part of a
        dependency name, without blanks between them */
     MACRO_JOIN,
+    /* Zero-width marker before a macro definition line in text content */
+    TEXT_MACRO_DEFINITION_START, /**< Before %define/%global/%undefine at line
+                                    start inside text */
     /* Newline token for explicit line termination */
     NEWLINE,          /**< Newline character for line-sensitive contexts */
     END_OF_FILE,      /**< Empty token at the end of the file */
@@ -1449,13 +1449,6 @@ static inline bool
 rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
 {
     /*
-     * Text content (like %description) spans lines, so the grammar cannot
-     * tell a %define line from text. Remember whether the scan starts at a
-     * line start, before whitespace skipping moves the lexer.
-     */
-    bool at_line_start = lexer->get_column(lexer) == 0;
-
-    /*
      * A macro right after the previous part of a dependency name, like
      * %{?_isa} in %{name}-libs%{?_isa}, continues it, where a blank would
      * start another dependency: checked before skipping the blanks.
@@ -1467,6 +1460,17 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
         lexer->result_symbol = MACRO_JOIN;
         return true;
     }
+
+    /*
+     * Text content (like %description) spans lines, so the grammar cannot
+     * tell a %define line from text. Remember whether the scan starts at a
+     * line start, before whitespace skipping moves the lexer. get_column
+     * reads the line again from its start, so the scanner calls it only
+     * where such a line can start: elsewhere, a long line would take a
+     * quadratic time.
+     */
+    bool text_define_line_start = valid_symbols[TEXT_MACRO_DEFINITION_START] &&
+                                  lexer->get_column(lexer) == 0;
 
     /*
      * 0. Handle newlines for line-sensitive contexts
@@ -1539,7 +1543,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
             bool line_end =
                 lexer->lookahead == '\n' || lexer->lookahead == '\r';
             if (line_end) {
-                at_line_start = true;
+                text_define_line_start = true;
             }
             lexer->advance(lexer, true); /* skip */
             blanks = line_end ? 0 : blanks + 1;
@@ -1576,7 +1580,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
      * error recovery, where every token is valid.
      */
     bool text_define_valid =
-        valid_symbols[TEXT_MACRO_DEFINITION_START] && at_line_start &&
+        valid_symbols[TEXT_MACRO_DEFINITION_START] && text_define_line_start &&
         !(valid_symbols[EXPAND_CODE] && valid_symbols[SCRIPT_CODE]);
 
     if (conditionals_valid || parametric_valid || sections_valid ||
