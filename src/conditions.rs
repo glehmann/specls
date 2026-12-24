@@ -552,7 +552,7 @@ impl Expression {
 
 /// rpm's comparison of versions, `rpmvercmp`: by segments of digits or letters, with `~` before
 /// anything and `^` after the end only.
-fn rpmvercmp(a: &str, b: &str) -> Ordering {
+pub fn rpmvercmp(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a, b);
     let separator = |c: char| !c.is_ascii_alphanumeric() && c != '~' && c != '^';
     loop {

@@ -1,7 +1,8 @@
 //! specls's own checks, on what the linters do not see: the syntax errors,
 //! as the spec is typed, the patch files in the spec's directory, whether
 //! the patches are applied, the macros nothing defines, those nothing uses,
-//! the dependencies no package provides, and the duplicates.
+//! the dependencies no package provides, or not in the version required, and
+//! the duplicates.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -10,6 +11,7 @@ use lsp_types::{Diagnostic, DiagnosticSeverity, DiagnosticTag, NumberOrString, R
 use tree_sitter::Node;
 
 use crate::document::Document;
+use crate::evr;
 use crate::{conditions, links, macros};
 
 /// The diagnostics of specls's checks, the macros checked against those of
@@ -467,25 +469,57 @@ fn checked(doc: &Document, occurrence: &macros::Occurrence) -> bool {
 }
 
 pub const PACKAGE_NOT_FOUND: &str = "package-not-found";
+pub const VERSION_NOT_AVAILABLE: &str = "version-not-available";
 
 /// The dependencies of `doc` that neither the packages `built` by the
-/// workspace nor those of the repositories, `available`, provide. The names
-/// the repositories don't list, like files, are left alone. They are errors,
-/// as the build or the installation fails, but for the weak dependencies.
+/// workspace, with their versions, nor those of the repositories,
+/// `available`, provide, or not in the version required. The names the
+/// repositories don't list, like files, are left alone. They are errors, as
+/// the build or the installation fails, but for the weak dependencies.
 pub fn missing_packages(
     doc: &Document,
-    built: &HashSet<String>,
+    built: &HashMap<String, Vec<String>>,
     available: &crate::repos::Available,
 ) -> Vec<Diagnostic> {
-    crate::packages::Packages::of(doc)
-        .required
-        .into_iter()
-        .filter(|r| !built.contains(&r.name) && available.provides(&r.name) == Some(false))
-        .map(|r| Diagnostic {
-            severity: Some(severity(r.weak)),
-            ..warning(r.range, PACKAGE_NOT_FOUND, &r.name)
-        })
-        .collect()
+    let packages = crate::packages::Packages::of(doc);
+    let main = packages.built.first().map(|b| format!("{}-", b.package.name));
+    let check = |r: crate::packages::Required| {
+        let theirs = available.versions(&r.name)?;
+        let ours = built.get(&r.name).map_or(&[][..], Vec::as_slice);
+        let (code, details) = if ours.is_empty() && theirs.is_empty() {
+            (PACKAGE_NOT_FOUND, r.name)
+        } else if ours.iter().chain(theirs).any(|v| evr::satisfies(&r.version, v))
+            // A macro of the spec may build this subpackage, like %ghc_lib_subpackage.
+            || ours.is_empty() && main.as_ref().is_some_and(|main| r.name.starts_with(main))
+        {
+            return None;
+        } else {
+            let found = [("the workspace builds", ours), ("the repositories have", theirs)]
+                .into_iter()
+                .filter(|(_, versions)| !versions.is_empty())
+                .map(|(who, versions)| format!("{who} {}", latest(versions)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let required = r.version.trim_end_matches("-%");
+            (VERSION_NOT_AVAILABLE, format!("{} {required}: {found}", r.name))
+        };
+        Some(Diagnostic { severity: Some(severity(r.weak)), ..warning(r.range, code, &details) })
+    };
+    packages.required.into_iter().filter_map(check).collect()
+}
+
+/// The three latest of `versions`, from the latest.
+fn latest(versions: &[String]) -> String {
+    let mut versions: Vec<&str> =
+        versions.iter().map(|v| v.trim_start_matches("= ").trim_end_matches("-%")).collect();
+    versions.sort_by(|a, b| evr::compare(b, a));
+    // An open spec is also one of those of the workspace.
+    versions.dedup();
+    if versions.len() > 3 {
+        versions.truncate(3);
+        versions.push("…");
+    }
+    versions.join(", ")
 }
 
 fn severity(weak: bool) -> DiagnosticSeverity {
@@ -507,6 +541,14 @@ pub fn warning(range: Range, check: &str, details: &str) -> Diagnostic {
 mod tests {
     use super::*;
     use crate::document::tests::parser;
+
+    #[test]
+    fn the_latest_versions_are_shown_once() {
+        let shown =
+            |versions: &[&str]| latest(&versions.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+        assert_eq!(shown(&["= 2-%", "= 10-1", "= 2-%", "= 2"]), "10-1, 2");
+        assert_eq!(shown(&["= 1", "= 2", "= 3", "= 4", "= 4"]), "4, 3, 2, …");
+    }
 
     #[test]
     fn syntax_errors_are_on_the_first_line_of_the_innermost_errors() {

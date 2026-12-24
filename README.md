@@ -258,7 +258,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
 | `--expand`, `--no-expand` | Enable or disable RPM expansion on hover and in the expanded spec view. Expansion runs spec code. |
 | `--no-bump` | Hide release bump actions if another tool manages your releases. |
 | `--container IMAGE` | Run specls [in a container](#in-containers) based on `IMAGE`. |
-| `--packages FILE` | Read package data from `FILE` for completion, hover and `package-not-found` checks. |
+| `--packages FILE` | Read package data from `FILE` for completion, hover and the checks of the dependencies. |
 | `--rpmlint-config PATH` | Add a linter configuration file, or a directory of `*.toml` files. |
 | `--rpmlintrc-dir DIR` | Load `DIR/<package>.rpmlintrc` after the filters in the spec's directory. |
 | `--macro-cache DIR` | Copy RPM macro files to `DIR` so your editor can open them with Go to Definition. |
@@ -271,7 +271,8 @@ By default, specls asks RPM to expand macros if you're in a container or using r
 By default, specls queries the DNF or YUM cache once, without refreshing it. To supply your own package list, pass
 `--packages FILE`. Save the output of `dnf repoquery` with the query format
 `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. Replace each `<tab>` with a literal tab because DNF5 doesn't
-interpret `\t`. specls reloads the file when it changes.
+interpret `\t`. Don't pass `--latest-limit`: specls needs all the versions to check dependencies like `cmake < 4`.
+specls reloads the file when it changes.
 
 With `--rpmlintrc-dir`, specls takes the package name from the directory containing the spec. For example, if you
 suppress a warning in `foo/foo.spec`, specls writes the filter to `DIR/foo.rpmlintrc`.

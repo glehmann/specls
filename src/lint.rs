@@ -142,9 +142,11 @@ pub fn rpmlintrc_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The names of the packages `doc` builds.
-fn built(doc: &Document) -> Vec<String> {
-    crate::packages::Packages::of(doc).built.into_iter().map(|b| b.name).collect()
+/// The names of the packages a spec builds, with their versions.
+type Names = Vec<(String, String)>;
+
+fn built(doc: &Document) -> Names {
+    crate::packages::Packages::of(doc).built.into_iter().map(|b| (b.name, b.version)).collect()
 }
 
 /// Work for the lint thread.
@@ -167,9 +169,9 @@ pub struct Dependencies {
     /// The specs of the workspace.
     specs: BTreeSet<PathBuf>,
     /// The packages each spec on disk builds, as of its modification time.
-    built: HashMap<PathBuf, (Option<SystemTime>, Vec<String>)>,
+    built: HashMap<PathBuf, (Option<SystemTime>, Names)>,
     /// The packages each spec checked builds, by URI, as of its last check.
-    provided: HashMap<String, Vec<String>>,
+    provided: HashMap<String, Names>,
 }
 
 impl Dependencies {
@@ -188,7 +190,8 @@ impl Dependencies {
         before.as_ref() != Some(&names) && (before.is_some() || new)
     }
 
-    /// The diagnostics of the dependencies of `doc` no package provides, with
+    /// The diagnostics of the dependencies of `doc` no package provides, or
+    /// not in the version required, with
     /// the specs `open` as they are in the editor.
     fn check(
         &mut self,
@@ -197,7 +200,7 @@ impl Dependencies {
         open: &HashMap<String, (Uri, i32, String)>,
     ) -> Vec<Diagnostic> {
         let names = built;
-        let mut built: HashSet<String> = names(doc).into_iter().collect();
+        let mut built = names(doc);
         let mut open_paths = HashSet::new();
         for (uri, _, text) in open.values() {
             open_paths.extend(crate::links::uri_path(uri));
@@ -214,8 +217,12 @@ impl Dependencies {
             }
             built.extend(self.built[path].1.iter().cloned());
         }
+        let mut versions: HashMap<String, Vec<String>> = HashMap::new();
+        for (name, version) in built {
+            versions.entry(name).or_default().push(version);
+        }
         let Ok(mut repos) = self.repos.lock() else { return Vec::new() };
-        crate::checks::missing_packages(doc, &built, repos.available())
+        crate::checks::missing_packages(doc, &versions, repos.available())
     }
 
     /// Turn the undefined macros of `diagnostics` that a package of the
@@ -607,12 +614,20 @@ mod tests {
     fn dependencies_are_found_in_the_workspace_or_the_repositories() {
         let dir = std::env::temp_dir().join(format!("specls-deps-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("packages"), "glibc\t2.41\tlibc\t\n").unwrap();
-        std::fs::write(dir.join("bar.spec"), "Name: bar\nProvides: bar-compat\n").unwrap();
+        std::fs::write(
+            dir.join("packages"),
+            "glibc\t2.41\tlibc\t\nbar\t1-1\tb\t\nfoo-gen\t1-1\tg\t\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("bar.spec"),
+            "Name: bar\nVersion: 2\nRelease: 1%{?dist}\nProvides: bar-compat\n",
+        )
+        .unwrap();
         let repos = Arc::new(Mutex::new(crate::repos::Repos::new(Some(dir.join("packages")))));
         let mut dependencies = Dependencies::new(repos);
         dependencies.specs.insert(dir.join("bar.spec"));
-        let text = "Name: foo\nRequires: glibc, bar-compat, baz, /bin/sh\n%package libs\nSummary: l\nRequires: foo-libs, %{name}-libs\nRecommends: qux\n";
+        let text = "Name: foo\nRequires: glibc, bar-compat, baz, /bin/sh\n%package libs\nSummary: l\nRequires: foo-libs, %{name}-libs\nRecommends: qux\nRequires: bar = 1, bar = 2-1, bar >= 3, bar-compat = 9\nSuggests: glibc < 2\nRequires: foo-gen = 2\n";
         let uri = crate::links::file_uri(&dir.join("foo.spec")).unwrap();
         let mut parser = crate::document::tests::parser();
         let doc = Document::new(&mut parser, uri.clone(), 1, text.into()).unwrap();
@@ -627,6 +642,17 @@ mod tests {
             [
                 (1, DiagnosticSeverity::ERROR, "package-not-found baz".to_string()),
                 (5, DiagnosticSeverity::WARNING, "package-not-found qux".to_string()),
+                (
+                    6,
+                    DiagnosticSeverity::ERROR,
+                    "version-not-available bar >= 3: the workspace builds 2, the repositories have 1-1"
+                        .to_string()
+                ),
+                (
+                    7,
+                    DiagnosticSeverity::WARNING,
+                    "version-not-available glibc < 2: the repositories have 2.41".to_string()
+                ),
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();

@@ -15,6 +15,8 @@ use crate::repos::Package;
 pub struct Built {
     pub name: String,
     pub range: Range,
+    /// The version it provides, see `evr`.
+    pub version: String,
     /// The package of this name, or providing it.
     pub package: Package,
 }
@@ -40,6 +42,8 @@ impl Built {
 pub struct Required {
     pub name: String,
     pub range: Range,
+    /// The version it requires, see `evr`.
+    pub version: String,
     /// Whether rpm ignores the dependency when no package provides it.
     pub weak: bool,
 }
@@ -64,12 +68,15 @@ impl Packages {
     /// like `%{name}-libs`; a name with another macro is left out.
     pub fn of(doc: &Document) -> Self {
         let values = links::macro_values(doc);
-        let expand = |node: Node| links::expand(doc.node_text(node), &values, 0);
+        let sure = links::sure_values(doc);
         let main = values.get("name").and_then(|name| links::expand(name, &values, 0));
         let mut packages = Self { uri: doc.uri.clone(), built: Vec::new(), required: Vec::new() };
-        let main_package = package(doc, None, main.clone().unwrap_or_default(), &values);
+        let main_package = (
+            package(doc, None, main.clone().unwrap_or_default(), &values),
+            package_version(doc, None, &sure),
+        );
         // The subpackage whose section the walk is in, and the end of this section.
-        let mut sub: Option<(usize, Package)> = None;
+        let mut sub: Option<(usize, (Package, String))> = None;
         let mut cursor = doc.tree.walk();
         let mut visit = true;
         loop {
@@ -78,13 +85,15 @@ impl Packages {
                 if node.kind() == "package"
                     && let Some((name, _)) = subpackage(doc, node, main.as_deref(), &values)
                 {
-                    sub = Some((node.end_byte(), package(doc, Some(node), name, &values)));
+                    let package = package(doc, Some(node), name, &values);
+                    sub =
+                        Some((node.end_byte(), (package, package_version(doc, Some(node), &sure))));
                 }
                 let current = match &sub {
                     Some((end, package)) if node.start_byte() < *end => package,
                     _ => &main_package,
                 };
-                packages.add(doc, node, main.as_deref(), current, &values, &expand);
+                packages.add(doc, node, main.as_deref(), current, &values, &sure);
             }
             if visit && cursor.goto_first_child() {
                 continue;
@@ -104,10 +113,11 @@ impl Packages {
         doc: &Document,
         node: Node,
         main: Option<&str>,
-        package: &Package,
+        (package, version): &(Package, String),
         values: &HashMap<String, String>,
-        expand: &impl Fn(Node) -> Option<String>,
+        sure: &HashMap<String, String>,
     ) {
+        let expand = |node: Node| links::expand(doc.node_text(node), values, 0);
         match node.kind() {
             "preamble_tag" => {
                 let Some(tag) = node.named_child(0).filter(|t| t.kind() == "tag") else { return };
@@ -116,13 +126,15 @@ impl Packages {
                     && let Some(name) = expand(value)
                 {
                     let range = doc.range(value.byte_range());
-                    self.built.push(Built { name, range, package: package.clone() });
+                    let version = version.clone();
+                    self.built.push(Built { name, range, version, package: package.clone() });
                 }
             }
             "package" => {
                 if let Some((name, bytes)) = subpackage(doc, node, main, values) {
                     let range = doc.range(bytes);
-                    self.built.push(Built { name, range, package: package.clone() });
+                    let version = version.clone();
+                    self.built.push(Built { name, range, version, package: package.clone() });
                 }
             }
             "dependency_tag" => {
@@ -143,11 +155,13 @@ impl Packages {
                     let bytes = first.start_byte()..end;
                     if let Some(name) = links::expand(&doc.text[bytes.clone()], values, 0) {
                         let range = doc.range(bytes);
+                        let version = constraint(doc, value, sure);
                         if tag.starts_with("provides") {
-                            self.built.push(Built { name, range, package: package.clone() });
+                            let package = package.clone();
+                            self.built.push(Built { name, range, version, package });
                         } else {
                             let weak = WEAK_TAGS.contains(&tag);
-                            self.required.push(Required { name, range, weak });
+                            self.required.push(Required { name, range, version, weak });
                         }
                     }
                 }
@@ -213,6 +227,50 @@ fn package(
     Package { name, evr, summary: tag("summary").flatten().unwrap_or_default() }
 }
 
+/// The version that a package provides, from the tags of its `section`, or
+/// else those of the preamble.
+fn package_version(
+    doc: &Document,
+    section: Option<Node>,
+    sure: &HashMap<String, String>,
+) -> String {
+    // Empty without the tag, and `None` when it can't be resolved.
+    let tag = |name: &str| -> Option<String> {
+        let own = section.map(|s| links::version_tags(doc, s, name)).unwrap_or_default();
+        let value = match own[..] {
+            [] => sure.get(name).map_or("", String::as_str),
+            [tag] if tag.parent() == section => doc.node_text(tag.child_by_field_name("value")?),
+            _ => return None,
+        };
+        links::expand_with(value.trim(), sure, 0, None)
+    };
+    let (Some(epoch), Some(version)) = (tag("epoch"), tag("version").filter(|v| !v.is_empty()))
+    else {
+        return "= %".to_string();
+    };
+    let epoch = if epoch.is_empty() { epoch } else { format!("{epoch}:") };
+    let release = tag("release").unwrap_or_else(|| "%".to_string());
+    let release = if release.is_empty() { release } else { format!("-{release}") };
+    format!("= {epoch}{version}{release}")
+}
+
+/// The version of the dependency `value`, see `evr`.
+fn constraint(doc: &Document, value: Node, sure: &HashMap<String, String>) -> String {
+    let mut cursor = value.walk();
+    let nodes: Vec<Node> = value.children_by_field_name("version", &mut cursor).collect();
+    let [op, first, ..] = nodes[..] else { return String::new() };
+    if value.has_error() {
+        return "= %".to_string();
+    }
+    let text = &doc.text[first.start_byte()..nodes[nodes.len() - 1].end_byte()];
+    let expand = |text: &str| links::expand_with(text, sure, 0, None);
+    // The release often has a %{?dist} that the spec doesn't define.
+    let evr = expand(text)
+        .or_else(|| Some(format!("{}-%", expand(text.split_once('-')?.0)?)))
+        .unwrap_or_else(|| "%".to_string());
+    format!("{} {evr}", doc.node_text(op))
+}
+
 /// The value of the first `tag` in `node`, in its conditions too.
 fn section_tag<'a>(doc: &'a Document, node: Node, tag: &str) -> Option<&'a str> {
     let mut cursor = node.walk();
@@ -262,6 +320,69 @@ Summary: x
         assert_eq!(at(3, 17), Some(("bar-devel", true)));
         assert_eq!(at(7, 10), Some(("foo-libs", false)));
         assert_eq!(at(4, 12), None);
+    }
+
+    #[test]
+    fn versions_are_those_specls_is_sure_of() {
+        let versions = |text: &str| -> (Vec<String>, Vec<String>) {
+            let p = Packages::of(&doc(text));
+            (
+                p.built.into_iter().map(|b| format!("{} {}", b.name, b.version)).collect(),
+                p.required.into_iter().map(|r| format!("{} {}", r.name, r.version)).collect(),
+            )
+        };
+        let (built, required) = versions(
+            "\
+%global api 3
+%if 0%{?rhel}
+%global old 1
+%endif
+Name: foo
+Epoch: 1
+Version: 2.%{api}
+Release: 4%{?dist}
+Provides: bar, baz = %{version}, pkgconfig(foo) = 5
+Requires: a, b >= 1:2.0-3, c = %{version}-%{release}, d < %{old}, pkgconfig(e) >= 1.2~rc1
+Requires: f = %{epoch}:%{version}, g = %{?epoch:%{epoch}:}%{version}, h = 1.2^git3+x, i == 1
+%package libs
+Summary: l
+",
+        );
+        assert_eq!(
+            built,
+            ["foo = 1:2.3-%", "bar ", "baz = 2.3", "pkgconfig(foo) = 5", "foo-libs = 1:2.3-%"]
+        );
+        assert_eq!(
+            required,
+            [
+                "a ",
+                "b >= 1:2.0-3",
+                "c = 2.3-%",
+                "d < %",
+                "pkgconfig(e) >= 1.2~rc1",
+                "f = 1:2.3",
+                "g = %",
+                "h = 1.2^git3+x",
+                "i = %",
+            ]
+        );
+        // %{version} is the one of the last package that sets it.
+        let (built, required) = versions(
+            "\
+Name: foo
+Version: 1
+Release: 2
+%package libs
+Version: 3
+Requires: a = %{version}
+%package data
+%if 1
+Epoch: 1
+%endif
+",
+        );
+        assert_eq!(built, ["foo = %", "foo-libs = %", "foo-data = %"]);
+        assert_eq!(required, ["a = %"]);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! spec's code): only the spec's own simple macros and tag values are
 //! substituted, and a target with any other macro gets no link.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use lsp_types::{DocumentLink, Uri};
@@ -130,9 +130,61 @@ pub fn macro_values(doc: &Document) -> HashMap<String, String> {
     values
 }
 
+/// `macro_values`, but with a `%`, which `expand` can't resolve, for the
+/// macros and the version tags of several definitions, or defined under a
+/// condition: their value depends on the build, or on the place of their use.
+pub fn sure_values(doc: &Document) -> HashMap<String, String> {
+    let mut values = macro_values(doc);
+    let root = doc.tree.root_node();
+    let mut seen = HashSet::new();
+    let mut define = |name: String, definition: Option<Node>| {
+        let sure = definition.and_then(|n| n.parent()) == Some(root);
+        if !seen.insert(name.clone()) || !sure {
+            values.insert(name, "%".to_string());
+        }
+    };
+    for occurrence in macros::occurrences(doc).into_iter().filter(|o| o.definition) {
+        let node = root.descendant_for_byte_range(occurrence.bytes.start, occurrence.bytes.end);
+        define(occurrence.name, node.and_then(|n| n.parent()));
+    }
+    for tag in ["version", "release", "epoch"] {
+        for node in version_tags(doc, root, tag) {
+            define(tag.to_string(), Some(node));
+        }
+    }
+    values
+}
+
+/// The tags `name` in `node`, those of its conditions and subpackages too.
+pub fn version_tags<'a>(doc: &'a Document, node: Node<'a>, name: &str) -> Vec<Node<'a>> {
+    let mut cursor = node.walk();
+    let mut found = Vec::new();
+    for child in node.named_children(&mut cursor) {
+        if !matches!(child.kind(), "preamble_tag" | "package_tag") {
+            found.extend(version_tags(doc, child, name));
+        } else if let Some(tag) = child.named_child(0)
+            && doc.node_text(tag).trim_end_matches(':').eq_ignore_ascii_case(name)
+        {
+            found.push(child);
+        }
+    }
+    found
+}
+
 /// `text` with its macros substituted, or `None` when one is unknown or too
 /// complex: `%%`, `%name`, `%{name}`, and `%{?name}` (empty when undefined).
 pub fn expand(text: &str, values: &HashMap<String, String>, depth: usize) -> Option<String> {
+    expand_with(text, values, depth, Some(""))
+}
+
+/// `expand`, with `undefined` for `%{?name}` when `name` is undefined, or
+/// `None` to resolve nothing then.
+pub fn expand_with(
+    text: &str,
+    values: &HashMap<String, String>,
+    depth: usize,
+    undefined: Option<&str>,
+) -> Option<String> {
     if depth > 10 {
         return None;
     }
@@ -166,8 +218,8 @@ pub fn expand(text: &str, values: &HashMap<String, String>, depth: usize) -> Opt
             return None;
         }
         match values.get(name) {
-            Some(value) => out.push_str(&expand(value, values, depth + 1)?),
-            None if optional => {}
+            Some(value) => out.push_str(&expand_with(value, values, depth + 1, undefined)?),
+            None if optional => out.push_str(undefined?),
             None => return None,
         }
         rest = after;

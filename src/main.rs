@@ -11,6 +11,7 @@ mod conditions;
 mod container;
 mod document;
 mod duplicates;
+mod evr;
 mod expand;
 mod hints;
 mod hover;

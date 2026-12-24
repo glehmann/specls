@@ -77,6 +77,7 @@ specls adds checks of its own, on what the linters don't see:
 | `file-listed-twice` | A file that the same `%files` already lists, by its path, by a directory that holds it, or by a glob. rpmbuild warns about it at the end of the build. |
 | `duplicate-locale` | A locale that a `%lang` repeats, which rpmbuild warns about too. |
 | `package-not-found` | A dependency that neither the specs of the workspace nor the packages of the repositories provide, like a typo in a name, or a package of another distribution. |
+| `version-not-available` | A dependency on a version, like `cmake >= 4`, that the workspace and the repositories only provide in other versions. The message gives those versions. |
 
 ### What the checks skip
 
@@ -112,19 +113,30 @@ packages from their `rpm_macro()` provides, which the packages of Fedora, EL10 a
 EL9 or older. Like `package-not-found`, this needs a container or `--packages`, and with openSUSE, only `--packages`
 gives the packages.
 
-`package-not-found` runs only when the packages are those of the distribution of the specs: in a container, or with
-`--packages`. The repositories of the host may be those of another distribution.
+`package-not-found` and `version-not-available` run only when the packages are those of the distribution of the specs:
+in a container, or with `--packages`. The repositories of the host may be those of another distribution.
 
-A missing package is an error, because the build or the installation fails without it. It is only a warning in
-`Recommends`, `Suggests`, `Supplements`, `Enhances` and `OrderWithRequires`, because rpm ignores them when no package
-provides them.
+A missing package or version is an error, because the build or the installation fails without it. It is only a warning
+in `Recommends`, `Suggests`, `Supplements`, `Enhances` and `OrderWithRequires`, because rpm ignores them when no
+package provides them.
 
-The check skips:
+The checks skip:
 
 - the names that the repositories don't list, like files, or that specs don't require by hand, like libraries;
 - the names with macros that are not simple;
 - the dependencies in the branches of conditionals that the build skips;
 - the whole spec when there are no packages, like in a container without the cache of its package manager.
+
+`version-not-available` compares the versions like rpm: a version without a release matches all its releases, a missing
+epoch is 0, and a provide without a version satisfies all the dependencies. One of the versions of the workspace or of
+the repositories is enough, so you can raise a version in a spec and in those that require it at the same time. The
+check also skips:
+
+- the versions that specls can't resolve, like those with a macro that the spec defines twice or in an `%if`. When only
+  the release is unknown, as with `%{?dist}`, specls compares the rest of the version;
+- the subpackages of the spec that it doesn't declare with `%package`, like `ghc-base-devel` in `ghc.spec`, because a
+  macro may build them;
+- the rich dependencies, like `(foo >= 2 if bar)`.
 
 ## rpm's parse warnings
 

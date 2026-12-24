@@ -4,10 +4,12 @@
 //! cache of dnf or yum.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
+
+use crate::evr;
 
 /// The format of the packages, as `dnf repoquery --queryformat` writes them:
 /// a line of the name, version and summary of a package, each followed by a
@@ -41,8 +43,9 @@ pub struct Available {
     /// The package names and the provides worth completing, with their
     /// package, and whether they are its name.
     names: BTreeMap<String, (usize, bool)>,
-    /// The other provides that specs require by name, like `pkg-config`.
-    plain: HashSet<String>,
+    /// The versions of the package names and of the provides that specs
+    /// require, like `pkg-config`, see `evr`.
+    versions: HashMap<String, Vec<String>>,
     /// The macros the packages define, with the first package defining them,
     /// from their `rpm_macro(NAME)` provides, as with Fedora and openSUSE.
     macros: HashMap<String, usize>,
@@ -56,13 +59,14 @@ impl Available {
                 Some((name, rest)) => {
                     let mut fields = rest.splitn(3, '\t');
                     let (evr, summary) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
-                    available.add(name, true);
                     available.packages.push(Package {
                         name: name.to_string(),
                         // yum writes the epoch 0.
                         evr: evr.strip_prefix("0:").unwrap_or(evr).to_string(),
                         summary: summary.to_string(),
                     });
+                    available.add(name, true);
+                    available.add_version(name, &format!("= {evr}"));
                     fields.next().unwrap_or("")
                 }
                 None => line,
@@ -71,27 +75,45 @@ impl Available {
             if let Some(name) = defined.filter(|_| !available.packages.is_empty()) {
                 let index = available.packages.len() - 1;
                 available.macros.entry(name.to_string()).or_insert(index);
-            } else if let Some(name) = offered(provide) {
-                available.add(name, false);
-            } else if let Some(name) = provide.split(' ').next().filter(|n| plain(n)) {
-                available.plain.insert(name.to_string());
+            } else {
+                let (name, version) = provide.split_once(' ').unwrap_or((provide, ""));
+                if offered(name).is_some() {
+                    available.add(name, false);
+                    available.add_version(name, version);
+                } else if plain(name) {
+                    available.add_version(name, version);
+                }
             }
         }
         available
     }
 
-    /// Add `name` for the next package, or the last one for a provide. A
-    /// package name wins over the provides of the same name.
+    fn add_version(&mut self, name: &str, version: &str) {
+        // yum writes the epoch 0.
+        let version = version.replacen(" 0:", " ", 1);
+        let versions = self.versions.entry(name.to_string()).or_default();
+        if !versions.contains(&version) {
+            versions.push(version);
+        }
+    }
+
+    /// Add `name`, the last package or one of its provides. A package name
+    /// wins over the provides of the same name, and the latest version of a
+    /// package over the others.
     fn add(&mut self, name: &str, package: bool) {
-        let Some(index) = self.packages.len().checked_sub(!package as usize) else { return };
+        let Some(index) = self.packages.len().checked_sub(1) else { return };
         match self.names.entry(name.to_string()) {
             Entry::Vacant(entry) => {
                 entry.insert((index, package));
             }
-            Entry::Occupied(mut entry) if package && !entry.get().1 => {
-                entry.insert((index, package));
+            Entry::Occupied(mut entry) => {
+                let (current, is_package) = *entry.get();
+                let (old, new) = (&self.packages[current], &self.packages[index]);
+                let newer = old.name == new.name && evr::compare(&new.evr, &old.evr).is_gt();
+                if package && !is_package || package == is_package && newer {
+                    entry.insert((index, package));
+                }
             }
-            Entry::Occupied(_) => {}
         }
     }
 
@@ -107,14 +129,15 @@ impl Available {
             .map(|(name, (index, _))| (name.as_str(), &self.packages[*index]))
     }
 
-    /// Whether a package is or provides `name`. `None` when there are no
-    /// packages, or for the names the repositories don't list, like files,
-    /// or that specs don't require by hand, like `libc.so.6()(64bit)`.
-    pub fn provides(&self, name: &str) -> Option<bool> {
+    /// The versions of the packages that are or provide `name`. `None` when
+    /// there are no packages, or for the names the repositories don't list,
+    /// like files, or that specs don't require by hand, like
+    /// `libc.so.6()(64bit)`.
+    pub fn versions(&self, name: &str) -> Option<&[String]> {
         if self.packages.is_empty() || !plain(name) && offered(name).is_none() {
             return None;
         }
-        Some(self.names.contains_key(name) || self.plain.contains(name))
+        Some(self.versions.get(name).map_or(&[], Vec::as_slice))
     }
 
     /// The package that defines the macro `name`, if any.
@@ -192,8 +215,8 @@ impl Repos {
 /// The packages of the repositories in the cache of dnf, or else of yum, as
 /// in CentOS 7, which is not refreshed: no network access, nor root.
 fn cache() -> Available {
-    let dnf = ["dnf", "repoquery", "--cacheonly", "--available", "--latest-limit=1", "--quiet"];
-    let yum = ["repoquery", "--cache", "--all"];
+    let dnf = ["dnf", "repoquery", "--cacheonly", "--available", "--quiet"];
+    let yum = ["repoquery", "--cache", "--all", "--show-duplicates"];
     for command in [&dnf[..], &yum[..]] {
         let output = Command::new(command[0])
             .args(&command[1..])
@@ -282,22 +305,33 @@ rpm_macro(python3_sitelib)
     }
 
     #[test]
+    fn the_latest_version_is_described_and_all_are_checked() {
+        let available = Available::parse(
+            "foo\t1.9-1\told\tfoo-api = 1\nfoo = 0:1.9-1\nfoo\t1.10-1\tnew\tfoo-api = 2\nfoo\t1.8-1\tolder\t\n",
+        );
+        assert_eq!(available.describe("foo").unwrap(), "`foo` 1.10-1\n\nnew");
+        assert_eq!(available.starting_with("foo").count(), 1);
+        assert_eq!(available.versions("foo").unwrap(), ["= 1.9-1", "= 1.10-1", "= 1.8-1"]);
+        assert_eq!(available.versions("foo-api").unwrap(), ["= 1", "= 2"]);
+    }
+
+    #[test]
     fn the_dependencies_are_checked_by_name_and_useful_provides() {
         let available = Available::parse(PACKAGES);
-        assert_eq!(available.provides("glibc"), Some(true));
-        assert_eq!(available.provides("pkg-config"), Some(true));
-        assert_eq!(available.provides("pkgconfig(glib-2.0)"), Some(true));
-        assert_eq!(available.provides("pkgconfig(gtk4)"), Some(false));
-        assert_eq!(available.provides("glib3-devel"), Some(false));
+        assert_eq!(available.versions("glibc").unwrap(), ["= 2.41-5.fc42"]);
+        assert_eq!(available.versions("pkg-config").unwrap(), ["= 0.29.1-3"]);
+        assert_eq!(available.versions("pkgconfig(glib-2.0)").unwrap(), ["= 2.84.1"]);
+        assert_eq!(available.versions("pkgconfig(gtk4)"), Some(&[][..]));
+        assert_eq!(available.versions("glib3-devel"), Some(&[][..]));
         // Files and libraries are not listed.
-        assert_eq!(available.provides("/usr/bin/foo"), None);
-        assert_eq!(available.provides("libfoo.so.1()(64bit)"), None);
-        assert_eq!(Available::default().provides("glibc"), None);
+        assert_eq!(available.versions("/usr/bin/foo"), None);
+        assert_eq!(available.versions("libfoo.so.1()(64bit)"), None);
+        assert_eq!(Available::default().versions("glibc"), None);
         assert_eq!(available.defining("py3_build").unwrap().name, "python3-rpm-macros");
         assert_eq!(available.defining("python3_sitelib").unwrap().name, "python3-rpm-macros");
         assert!(available.defining("py3_typo").is_none());
         // The macros are not dependencies to complete.
-        assert_eq!(available.provides("rpm_macro(py3_build)"), None);
+        assert_eq!(available.versions("rpm_macro(py3_build)"), None);
         assert_eq!(
             Available::parse("bash\t0:4.2\tsh\t\n").describe("bash").unwrap(),
             "`bash` 4.2\n\nsh"
