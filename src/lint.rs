@@ -612,17 +612,23 @@ mod tests {
         let repos = Arc::new(Mutex::new(crate::repos::Repos::new(Some(dir.join("packages")))));
         let mut dependencies = Dependencies::new(repos);
         dependencies.specs.insert(dir.join("bar.spec"));
-        let text = "Name: foo\nRequires: glibc, bar-compat, baz, /bin/sh\n%package libs\nSummary: l\nRequires: foo-libs, %{name}-libs\n";
+        let text = "Name: foo\nRequires: glibc, bar-compat, baz, /bin/sh\n%package libs\nSummary: l\nRequires: foo-libs, %{name}-libs\nRecommends: qux\n";
         let uri = crate::links::file_uri(&dir.join("foo.spec")).unwrap();
         let mut parser = crate::document::tests::parser();
         let doc = Document::new(&mut parser, uri.clone(), 1, text.into()).unwrap();
         let open = HashMap::from([(uri.as_str().to_string(), (uri.clone(), 1, text.to_string()))]);
-        let found: Vec<(u32, String)> = dependencies
+        let found: Vec<_> = dependencies
             .check(&doc, &mut parser, &open)
             .into_iter()
-            .map(|d| (d.range.start.line, d.message))
+            .map(|d| (d.range.start.line, d.severity.unwrap(), d.message))
             .collect();
-        assert_eq!(found, [(1, "package-not-found baz".to_string())]);
+        assert_eq!(
+            found,
+            [
+                (1, DiagnosticSeverity::ERROR, "package-not-found baz".to_string()),
+                (5, DiagnosticSeverity::WARNING, "package-not-found qux".to_string()),
+            ]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

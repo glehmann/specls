@@ -35,6 +35,19 @@ impl Built {
     }
 }
 
+/// A name the spec depends on.
+#[derive(Clone)]
+pub struct Required {
+    pub name: String,
+    pub range: Range,
+    /// Whether rpm ignores the dependency when no package provides it.
+    pub weak: bool,
+}
+
+/// The tags whose dependencies rpm ignores when no package provides them.
+const WEAK_TAGS: &[&str] =
+    &["recommends", "suggests", "supplements", "enhances", "orderwithrequires"];
+
 /// The package names of a spec, with their ranges.
 #[derive(Clone)]
 pub struct Packages {
@@ -43,7 +56,7 @@ pub struct Packages {
     pub built: Vec<Built>,
     /// Those it depends on: its other dependency tags, but `Obsoletes` and
     /// `Conflicts`.
-    pub required: Vec<(String, Range)>,
+    pub required: Vec<Required>,
 }
 
 impl Packages {
@@ -133,7 +146,8 @@ impl Packages {
                         if tag.starts_with("provides") {
                             self.built.push(Built { name, range, package: package.clone() });
                         } else {
-                            self.required.push((name, range));
+                            let weak = WEAK_TAGS.contains(&tag);
+                            self.required.push(Required { name, range, weak });
                         }
                     }
                 }
@@ -147,7 +161,7 @@ impl Packages {
         let within = |range: &Range| range.start <= position && position <= range.end;
         let built = self.built.iter().find(|b| within(&b.range)).map(|b| (b.name.as_str(), false));
         built.or_else(|| {
-            self.required.iter().find(|(_, r)| within(r)).map(|(n, _)| (n.as_str(), true))
+            self.required.iter().find(|r| within(&r.range)).map(|r| (r.name.as_str(), true))
         })
     }
 }
@@ -236,15 +250,12 @@ Summary: p
 Summary: x
 ");
         let p = Packages::of(&d);
-        let names = |list: &[(String, Range)]| -> Vec<String> {
-            list.iter().map(|(n, _)| n.clone()).collect()
-        };
         assert_eq!(
             p.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
             ["foo", "foo-compat", "pkgconfig(foo)", "foo-libs", "python3-foo", "foo-x"]
         );
         assert_eq!(
-            names(&p.required),
+            p.required.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
             ["bar-devel", "baz", "qux-devel", "pkgconfig(glib-2.0)", "foo-libs", "qux"]
         );
         let at = |line, character| p.at(Position::new(line, character));

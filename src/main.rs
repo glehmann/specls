@@ -671,7 +671,7 @@ impl Server {
         for Spec { packages, .. } in self.workspace_specs() {
             let built = packages.built.iter().filter(|b| built && b.name == name).map(|b| b.range);
             let required =
-                packages.required.iter().filter(|(n, _)| required && n == name).map(|(_, r)| *r);
+                packages.required.iter().filter(|r| required && r.name == name).map(|r| r.range);
             locations.extend(
                 built.chain(required).map(|range| Location::new(packages.uri.clone(), range)),
             );

@@ -470,7 +470,8 @@ pub const PACKAGE_NOT_FOUND: &str = "package-not-found";
 
 /// The dependencies of `doc` that neither the packages `built` by the
 /// workspace nor those of the repositories, `available`, provide. The names
-/// the repositories don't list, like files, are left alone.
+/// the repositories don't list, like files, are left alone. They are errors,
+/// as the build or the installation fails, but for the weak dependencies.
 pub fn missing_packages(
     doc: &Document,
     built: &HashSet<String>,
@@ -479,9 +480,16 @@ pub fn missing_packages(
     crate::packages::Packages::of(doc)
         .required
         .into_iter()
-        .filter(|(name, _)| !built.contains(name) && available.provides(name) == Some(false))
-        .map(|(name, range)| warning(range, PACKAGE_NOT_FOUND, &name))
+        .filter(|r| !built.contains(&r.name) && available.provides(&r.name) == Some(false))
+        .map(|r| Diagnostic {
+            severity: Some(severity(r.weak)),
+            ..warning(r.range, PACKAGE_NOT_FOUND, &r.name)
+        })
         .collect()
+}
+
+fn severity(weak: bool) -> DiagnosticSeverity {
+    if weak { DiagnosticSeverity::WARNING } else { DiagnosticSeverity::ERROR }
 }
 
 pub fn warning(range: Range, check: &str, details: &str) -> Diagnostic {

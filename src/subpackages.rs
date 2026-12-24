@@ -10,7 +10,7 @@ use lsp_types::{Position, PrepareRenameResponse, TextEdit, WorkspaceEdit};
 
 use crate::document::Document;
 use crate::links;
-use crate::packages::Packages;
+use crate::packages::{Packages, Required};
 
 /// The name of a section of a subpackage.
 struct Header {
@@ -74,8 +74,10 @@ fn target(doc: &Document, position: Position) -> Option<Target> {
         Some(h) => (h.full.clone(), h.bytes.clone(), h.short),
         None => {
             let packages = Packages::of(doc);
-            let (name, range) =
-                packages.required.iter().find(|(_, r)| r.start <= position && position <= r.end)?;
+            let Required { name, range, .. } = packages
+                .required
+                .iter()
+                .find(|r| r.range.start <= position && position <= r.range.end)?;
             if !headers.iter().any(|h| &h.full == name) {
                 return None;
             }
@@ -114,7 +116,9 @@ pub fn rename(doc: &Document, position: Position, new_name: &str) -> Result<Opti
         edits.push(TextEdit::new(doc.range(header.bytes.clone()), text));
     }
     // The dependencies: the short part only, at the end, like `%{name}-libs`.
-    for (_, range) in Packages::of(doc).required.into_iter().filter(|(n, _)| *n == target.full) {
+    for Required { range, .. } in
+        Packages::of(doc).required.into_iter().filter(|r| r.name == target.full)
+    {
         let bytes = doc.offset(range.start)..doc.offset(range.end);
         let text = &doc.text[bytes.clone()];
         let edit = match (&old_short, &new_short) {

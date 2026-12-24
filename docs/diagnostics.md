@@ -113,7 +113,13 @@ EL9 or older. Like `package-not-found`, this needs a container or `--packages`, 
 gives the packages.
 
 `package-not-found` runs only when the packages are those of the distribution of the specs: in a container, or with
-`--packages`. The repositories of the host may be those of another distribution. The check skips:
+`--packages`. The repositories of the host may be those of another distribution.
+
+A missing package is an error, because the build or the installation fails without it. It is only a warning in
+`Recommends`, `Suggests`, `Supplements`, `Enhances` and `OrderWithRequires`, because rpm ignores them when no package
+provides them.
+
+The check skips:
 
 - the names that the repositories don't list, like files, or that specs don't require by hand, like libraries;
 - the names with macros that are not simple;
