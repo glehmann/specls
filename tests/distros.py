@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that specls works in a container of each distribution of the README.
+"""Check that specls works in a container of each distribution of the README, but openEuler.
 
 For each of them, specls builds its image and checks a spec through the language server
 protocol, as an editor does. The images are pulled in a temporary podman storage, removed at
@@ -53,7 +53,8 @@ DISTROS = {
     # Its EPEL package has another name.
     "oracle10": Distro("container-registry.oracle.com/os/oraclelinux:10", rpmlint=False),
     "amazon": Distro("public.ecr.aws/amazonlinux/amazonlinux:2023"),
-    "openeuler": Distro("docker.io/openeuler/openeuler:24.03-lts-sp4"),
+    # Disabled, as its mirrors are too slow: building the image takes more than 30 minutes in CI.
+    # "openeuler": Distro("docker.io/openeuler/openeuler:24.03-lts-sp4"),
     "xcp-ng": Distro("ghcr.io/xcp-ng/xcp-ng-build-env:8.3", rpmlint=False),
 }
 
