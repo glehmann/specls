@@ -204,7 +204,7 @@ fn files_package(line: &str, values: &HashMap<String, String>) -> String {
 
 /// The section of each line of `text`, like `build`, with the line of its
 /// header, and `""` for the preamble.
-fn sections(text: &str) -> Vec<(&'static str, usize)> {
+pub fn sections(text: &str) -> Vec<(&'static str, usize)> {
     let mut section = ("", 0);
     let mut found: Vec<(&str, usize)> = text
         .split('\n')

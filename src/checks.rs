@@ -20,6 +20,7 @@ pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<D
     let mut found = syntax(doc);
     found.extend(patches(doc));
     found.extend(duplicate_numbers(doc));
+    found.extend(empty_descriptions(doc));
     found.extend(crate::duplicates::diagnostics(doc, rpm.unwrap_or(&Default::default())));
     if let Some(rpm) = rpm {
         let known = &rpm.macros;
@@ -31,9 +32,10 @@ pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<D
         }
         found.extend(undefined);
         let inactive = conditions::inactive(doc, known);
-        // rpm doesn't read the numbers of the branches the build skips.
+        // rpm doesn't read the branches the build skips.
         found.retain(|d| {
-            d.code != Some(NumberOrString::String(DUPLICATE_NUMBER.into()))
+            !matches!(&d.code, Some(NumberOrString::String(code))
+                if [DUPLICATE_NUMBER, EMPTY_DESCRIPTION].contains(&code.as_str()))
                 || !inactive
                     .iter()
                     .any(|i| i.range.start <= d.range.start && d.range.end <= i.range.end)
@@ -160,6 +162,44 @@ fn tag<'a>(
     let line = node.start_position().row;
     let range = doc.range(node.start_byte()..node.start_byte() + doc.line(line).len());
     Some(Tag { node, patch, number: Some(number), value, range })
+}
+
+/// The name rpmlint gives it, as it only reports it on the built packages.
+pub const EMPTY_DESCRIPTION: &str = "no-description-tag";
+
+/// The `%description` sections without text: rpm drops their comments, and
+/// the text of a conditional is on lines of its own.
+fn empty_descriptions(doc: &Document) -> Vec<Diagnostic> {
+    let sections = crate::warnings::sections(&doc.text);
+    let no_text = |line: &str| {
+        let line = line.trim();
+        let directive = line.split_whitespace().next().unwrap_or_default();
+        line.is_empty()
+            || line.starts_with('#')
+            || ["%dnl", "%else", "%endif"].contains(&directive)
+            || directive.starts_with("%if")
+            || directive.starts_with("%elif")
+    };
+    let mut found = Vec::new();
+    let mut stack = vec![doc.tree.root_node()];
+    while let Some(node) = stack.pop() {
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
+        let row = node.start_position().row;
+        if node.kind() == "description"
+            && sections[row] == ("description", row)
+            && (row + 1..doc.line_count())
+                .take_while(|&r| sections[r].1 == row)
+                .all(|r| no_text(doc.line(r)))
+        {
+            let header = doc.line(row).trim_end();
+            let start = node.start_byte();
+            let range = doc.range(start..start + header.len());
+            found.push(warning(range, EMPTY_DESCRIPTION, &format!("{header} is empty")));
+        }
+    }
+    found.sort_by_key(|d| d.range.start);
+    found
 }
 
 pub const DUPLICATE_NUMBER: &str = "duplicate-number";
@@ -820,6 +860,53 @@ Source6: missing.tgz
         std::fs::write(specs.join("bar.spec"), "Name: bar\nSource1: foo.spec\n").unwrap();
         assert_eq!(found(), []);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn descriptions_have_a_text() {
+        let text = "\
+Name: foo
+%description
+
+# TODO
+%package a
+Summary: a
+%description a
+%if %{x}
+The a.
+%endif
+%package b
+Summary: b
+%description b
+%{summary}.
+%package c
+Summary: c
+%description c
+
+%if %{x}
+%package -n d
+Summary: d
+%description -n d
+%endif
+%if 0
+%description e
+%endif
+%files
+";
+        let rpm = crate::sysmacros::Rpm::default();
+        let found: Vec<(u32, String)> = diagnostics(&crate::document::tests::doc(text), Some(&rpm))
+            .into_iter()
+            .filter(|d| d.code == Some(NumberOrString::String(EMPTY_DESCRIPTION.into())))
+            .map(|d| (d.range.start.line, d.message))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (1, "no-description-tag %description is empty".to_string()),
+                (16, "no-description-tag %description c is empty".to_string()),
+                (21, "no-description-tag %description -n d is empty".to_string()),
+            ]
+        );
     }
 
     #[test]

@@ -74,6 +74,7 @@ specls adds checks of its own, on what the linters don't see:
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
 | `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
 | `duplicate-number` | A `Patch` or a `Source` whose number another one already has, like a second `Patch42`. rpm rejects the spec, but doesn't tell the line. It is an error. |
+| `no-description-tag` | A `%description` without text. rpmlint has the same check, but only for the built packages. A comment is no text, as rpm drops it. |
 | `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
 | `unused-macro` | A `%global` or `%define` that nothing uses. specls fades it, and a code action removes it. |
 | `duplicate-dependency` | A dependency that a tag of the same kind already gives, with the same version, which rpm merges silently. The `BuildRequires` of the subpackages are those of the whole build. |
