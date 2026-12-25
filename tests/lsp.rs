@@ -273,3 +273,32 @@ fn a_dependency_the_workspace_builds_is_described_from_its_spec() {
     assert!(text(&mut server).ends_with("`b-libs` 1-2, built by `base/b/b.spec`\n\nNew"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_typo_in_the_name_of_a_package_or_a_macro_is_fixed() {
+    let dir = directory("typos");
+    std::fs::write(dir.join("packages"), "openssl-devel\t3-1\ts\t\ngcc\t1-1\tg\t\n").unwrap();
+    std::fs::write(dir.join("bar.spec"), "Name: barista\n").unwrap();
+    let packages = dir.join("packages");
+    let mut server = Server::start_in(
+        json!(uri(&dir)),
+        &["--linter", "none", "--no-shellcheck", "--packages", packages.to_str().unwrap()],
+    );
+    let foo = uri(&dir.join("foo.spec"));
+    server.open(
+        &foo,
+        "%global libname x\nName: foo\nBuildRequires: opensl-devel, barsita\nSummary: %{libnmae}\n",
+    );
+    let found = server.diagnostics(&foo, 1);
+    let missing = with_code(&found, "package-not-found");
+    let titles = |titles: Vec<String>| -> Vec<String> {
+        titles.into_iter().filter(|t| t.starts_with("Change ")).collect()
+    };
+    let packages = titles(server.actions(&foo, missing[0]));
+    assert_eq!(packages, ["Change opensl-devel to openssl-devel"]);
+    assert_eq!(titles(server.actions(&foo, missing[1])), ["Change barsita to barista"]);
+    let undefined = with_code(&found, "undefined-macro");
+    let macros = titles(server.actions(&foo, undefined[0]));
+    assert!(macros.contains(&"Change libnmae to libname".to_string()), "{macros:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

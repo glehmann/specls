@@ -27,6 +27,7 @@ mod semantic;
 mod shellcheck;
 mod subpackages;
 mod sysmacros;
+mod typos;
 mod warnings;
 mod workspace;
 
@@ -51,9 +52,9 @@ use lsp_types::request::{
     WorkspaceSymbolRequest,
 };
 use lsp_types::{
-    CodeActionProviderCapability, CompletionOptions, CompletionResponse, Diagnostic,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentLinkOptions, DocumentSymbolResponse, ExecuteCommandOptions,
+    CodeAction, CodeActionOrCommand, CodeActionProviderCapability, CompletionOptions,
+    CompletionResponse, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DocumentLinkOptions, DocumentSymbolResponse, ExecuteCommandOptions,
     FoldingRangeProviderCapability, GotoDefinitionResponse, Hover, HoverContents,
     HoverProviderCapability, Location, MarkupContent, MarkupKind, NumberOrString, OneOf, Position,
     PublishDiagnosticsParams, RenameOptions, ServerCapabilities, SignatureHelpOptions,
@@ -68,6 +69,7 @@ use lint::Job;
 use packages::{Built, Packages};
 use repos::Repos;
 use sysmacros::SystemMacros;
+use typos::Wrong;
 use workspace::Workspace;
 
 unsafe extern "C" {
@@ -647,6 +649,34 @@ impl Server {
         built
     }
 
+    /// The fixes of `diagnostics` that change the name of a package or of a macro
+    /// to a similar one.
+    fn typos(&mut self, uri: &Uri, diagnostics: &[Diagnostic]) -> Result<Vec<CodeAction>> {
+        let mut fixes = Vec::new();
+        for diagnostic in diagnostics {
+            match typos::wrong(self.doc(uri)?, diagnostic) {
+                Some(Wrong::Package(name)) => {
+                    let ours = self.built();
+                    let mut repos = self.repos();
+                    let names = ours.iter().map(|b| b.name.as_str());
+                    let names = names.chain(repos.available().names());
+                    fixes.extend(typos::fixes(self.doc(uri)?, diagnostic, &name, names));
+                }
+                Some(Wrong::Macro(name)) => {
+                    let mut names = self.system_macros().map(|m| m.names()).unwrap_or_default();
+                    let doc = self.doc(uri)?;
+                    let defined = macros::occurrences(doc).into_iter().filter(|o| o.definition);
+                    names.extend(defined.map(|o| o.name));
+                    names.extend(links::TAG_MACROS.iter().map(|t| t.to_string()));
+                    let names = names.iter().map(String::as_str);
+                    fixes.extend(typos::fixes(doc, diagnostic, &name, names));
+                }
+                None => {}
+            }
+        }
+        Ok(fixes)
+    }
+
     /// What the packages of the workspace called `name`, or else those
     /// providing it, are, in Markdown.
     fn describe_built(&mut self, name: &str) -> Vec<String> {
@@ -930,13 +960,15 @@ impl Server {
                     .map(|latest| latest.diagnostics.clone())
                     .unwrap_or_default();
                 drop(latest);
-                let found = actions::actions(
+                let mut found = actions::actions(
                     doc,
                     &p.context.diagnostics,
                     rpmlintrc.as_deref(),
                     s.bump,
                     &current,
                 );
+                let typos = s.typos(&p.text_document.uri, &p.context.diagnostics)?;
+                found.splice(0..0, typos.into_iter().map(CodeActionOrCommand::CodeAction));
                 Ok(Some(found))
             }),
             ExecuteCommand::METHOD => self.respond::<ExecuteCommand>(request, |s, p| {

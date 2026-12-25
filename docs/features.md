@@ -84,6 +84,9 @@ changes only the line of the finding, when the line still holds what it is about
 
 Other actions:
 
+- **Fix a typo**: for `package-not-found` and `undefined-macro`, specls offers up to three similar names, like
+  `openssl-devel` for `opensl-devel`. The packages are those of the workspace and of the repositories, and the macros
+  those of the spec and of rpm.
 - **Suppress a finding**: specls adds an `addFilter` to the rpmlintrc that the linter loads for the spec, and creates it
   when there is none. specls writes the file itself, rather than leave it in a buffer to save, and lints the open specs
   again.

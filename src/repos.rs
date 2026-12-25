@@ -129,6 +129,11 @@ impl Available {
             .map(|(name, (index, _))| (name.as_str(), &self.packages[*index]))
     }
 
+    /// The package names and the provides worth completing.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.keys().map(String::as_str)
+    }
+
     /// The versions of the packages that are or provide `name`. `None` when
     /// there are no packages, or for the names the repositories don't list,
     /// like files, or that specs don't require by hand, like
