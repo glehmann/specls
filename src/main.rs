@@ -13,6 +13,7 @@ mod document;
 mod duplicates;
 mod evr;
 mod expand;
+mod hierarchy;
 mod hints;
 mod hover;
 mod links;
@@ -45,6 +46,7 @@ use lsp_types::notification::{
     Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{
+    CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
     CodeActionRequest, Completion, DocumentHighlightRequest, DocumentLinkRequest,
     DocumentSymbolRequest, ExecuteCommand, FoldingRangeRequest, GotoDefinition, HoverRequest,
     InlayHintRequest, PrepareRenameRequest, References, RegisterCapability, Rename, Request as _,
@@ -459,6 +461,7 @@ fn capabilities() -> ServerCapabilities {
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         document_highlight_provider: Some(OneOf::Left(true)),
+        call_hierarchy_provider: Some(lsp_types::CallHierarchyServerCapability::Simple(true)),
         rename_provider: Some(OneOf::Right(RenameOptions {
             prepare_provider: Some(true),
             work_done_progress_options: Default::default(),
@@ -637,6 +640,14 @@ impl Server {
             all.extend(self.specs.get(&spec).cloned());
         }
         all
+    }
+
+    /// The packages of the specs of the workspace, sorted by spec.
+    fn packages(&mut self) -> Vec<Packages> {
+        let mut packages: Vec<Packages> =
+            self.workspace_specs().into_iter().map(|s| s.packages).collect();
+        packages.sort_by_key(|p| p.uri.as_str().to_string());
+        packages
     }
 
     /// The names the workspace builds, sorted, each once: a package wins over
@@ -1107,6 +1118,20 @@ impl Server {
                 }
                 Ok(Some(macros::references(doc, position, declaration)))
             }),
+            CallHierarchyPrepare::METHOD => {
+                self.respond::<CallHierarchyPrepare>(request, |s, p| {
+                    let p = p.text_document_position_params;
+                    Ok(Some(hierarchy::prepare(&s.packages(), &p.text_document.uri, p.position)))
+                })
+            }
+            CallHierarchyIncomingCalls::METHOD => self
+                .respond::<CallHierarchyIncomingCalls>(request, |s, p| {
+                    Ok(Some(hierarchy::incoming(&s.packages(), &p.item)))
+                }),
+            CallHierarchyOutgoingCalls::METHOD => self
+                .respond::<CallHierarchyOutgoingCalls>(request, |s, p| {
+                    Ok(Some(hierarchy::outgoing(&s.packages(), &p.item)))
+                }),
             DocumentHighlightRequest::METHOD => {
                 self.respond::<DocumentHighlightRequest>(request, |s, p| {
                     let p = p.text_document_position_params;

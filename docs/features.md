@@ -65,6 +65,9 @@ resolves them from the one-line definitions and the tags of the spec, without ru
 - **Packages**: go to definition on a dependency, like `BuildRequires: foo-devel`, leads to the spec that builds it: its
   `Name`, a `%package`, or a `Provides`. The references of a package name list the specs that depend on it. specls
   substitutes their simple macros, like `%{name}-libs`.
+- **Call hierarchy** shows the dependencies between the specs of the workspace, level by level: the callers of a spec
+  are those that require its packages, and it calls those that build what it requires. On the name of a subpackage,
+  the callers are only those that require it. Use it to find what to rebuild after a change.
 - **Workspace symbols**, like Helix's `space-S`, list the sections, macro definitions and packages of all the specs of
   the workspace.
 
