@@ -86,7 +86,8 @@ jobs:
     outputs:
       version: ${{ env.VERSION }}
 
-  # Static binaries, for the containers of any distribution.
+  # Static binaries on Linux, for the containers of any distribution. Those of macOS and
+  # Windows download them in their containers.
   build-release:
     name: build-release
     needs: ['create-release']
@@ -106,6 +107,19 @@ jobs:
             os: ubuntu-24.04-arm
             rust: stable
             target: aarch64-unknown-linux-musl
+          - build: macos-amd64
+            os: macos-15
+            rust: stable
+            target: x86_64-apple-darwin
+          - build: macos-arm64
+            os: macos-15
+            rust: stable
+            target: aarch64-apple-darwin
+          - build: windows-amd64
+            os: windows-2025
+            rust: stable
+            target: x86_64-pc-windows-msvc
+            exe: .exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,7 +127,8 @@ jobs:
       - run: rustup install ${{ matrix.rust }} --target ${{ matrix.target }}
 
       # the C code of the tree-sitter parser, for musl
-      - run: |
+      - if: endsWith(matrix.target, '-musl')
+        run: |
           # A repository of the runner may fail, like packages.microsoft.com, but
           # Ubuntu's are enough. A failed install stops the step.
           sudo apt-get update || true
@@ -126,7 +141,7 @@ jobs:
         shell: bash
         run: |
           cargo +${{ matrix.rust }} build --target ${{ matrix.target }} --release
-          echo "BIN=$PWD/target/${{ matrix.target }}/release/specls" >> $GITHUB_ENV
+          echo "BIN=target/${{ matrix.target }}/release/specls${{ matrix.exe }}" >> $GITHUB_ENV
 
       - name: Determine archive name
         shell: bash
@@ -142,7 +157,7 @@ jobs:
         run: |
           mkdir archive
           cp $BIN README.md LICENSE archive/
-          tar czf "$ARCHIVE.tar.gz" -C archive specls README.md LICENSE
+          tar czf "$ARCHIVE.tar.gz" -C archive specls${{ matrix.exe }} README.md LICENSE
           shasum -a 256 "$ARCHIVE.tar.gz" > "$ARCHIVE.tar.gz.sha256"
           echo "ASSET=$ARCHIVE.tar.gz" >> $GITHUB_ENV
           echo "ASSET_SUM=$ARCHIVE.tar.gz.sha256" >> $GITHUB_ENV
@@ -196,14 +211,19 @@ jobs:
               return
             fi
             mkdir server
-            cp "../../binaries/$2/specls" server/
-            chmod a+x server/specls
+            cp "../../binaries/$2"/specls* server/
+            chmod a+x server/*
             npx vsce package --target "$1" -o "specls-$1-$VERSION.vsix"
           }
           package linux-x64 x86_64-unknown-linux-musl
           package alpine-x64 x86_64-unknown-linux-musl
           package linux-arm64 aarch64-unknown-linux-musl
           package alpine-arm64 aarch64-unknown-linux-musl
+          package darwin-x64 x86_64-apple-darwin
+          package darwin-arm64 aarch64-apple-darwin
+          package win32-x64 x86_64-pc-windows-msvc
+          # Windows runs the binary of x64 on arm64.
+          package win32-arm64 x86_64-pc-windows-msvc
           package universal ""
           shasum -a 256 *.vsix > "specls-$VERSION.vsix.sha256"
       - name: Upload the extensions
