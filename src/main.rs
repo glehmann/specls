@@ -62,6 +62,7 @@ use lsp_types::{
     PublishDiagnosticsParams, RenameOptions, ServerCapabilities, SignatureHelpOptions,
     TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
+use serde_json::Value;
 use tree_sitter::Parser;
 use tree_sitter_language::LanguageFn;
 
@@ -320,8 +321,9 @@ fn main() -> Result<()> {
         return container::serve(image, args, mounts, rpmlint, options.lint.shellcheck);
     }
     let (connection, io_threads) = Connection::stdio();
-    let params: lsp_types::InitializeParams =
-        serde_json::from_value(connection.initialize(serde_json::to_value(capabilities())?)?)?;
+    let mut params = connection.initialize(serde_json::to_value(capabilities())?)?;
+    normalize(&mut params);
+    let params: lsp_types::InitializeParams = serde_json::from_value(params)?;
 
     // In one message, as an editor may show only the last one.
     if let Some(message) = missing_tools(&mut options) {
@@ -388,13 +390,15 @@ fn main() -> Result<()> {
     server.show_document = window.and_then(|w| w.show_document.as_ref()).is_some_and(|s| s.support);
     for message in &connection.receiver {
         match message {
-            Message::Request(request) => {
+            Message::Request(mut request) => {
+                normalize(&mut request.params);
                 if connection.handle_shutdown(&request)? {
                     break;
                 }
                 connection.sender.send(server.request(request).into())?;
             }
-            Message::Notification(notification) => {
+            Message::Notification(mut notification) => {
+                normalize(&mut notification.params);
                 if let Err(e) = server.notify(notification) {
                     eprintln!("specls: {e:#}");
                 }
@@ -407,6 +411,28 @@ fn main() -> Result<()> {
     drop(connection);
     io_threads.join()?;
     Ok(())
+}
+
+/// Write the file URIs of a message of the editor as specls does, as it compares them: VS Code
+/// encodes more characters, like `+`, and the `:` of the drives of Windows.
+fn normalize(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, value) in map {
+                match value {
+                    Value::String(uri) if matches!(key.as_str(), "uri" | "rootUri") => {
+                        let path = uri.parse().ok().and_then(|uri| links::uri_path(&uri));
+                        if let Some(normal) = path.and_then(|path| links::file_uri(&path)) {
+                            *uri = normal.as_str().into();
+                        }
+                    }
+                    _ => normalize(value),
+                }
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(normalize),
+        _ => {}
+    }
 }
 
 /// The directories of the workspace: its folders, or its root.

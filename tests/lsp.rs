@@ -333,3 +333,27 @@ fn a_closed_spec_is_checked_again_when_a_package_it_needs_is_renamed() {
     found(&mut server, &baz, "version-not-available");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn an_open_spec_is_the_one_on_disk_however_its_uri_is_encoded() {
+    let dir = directory("encoded+");
+    let text = "Name: foo\nRequires: gcc\nRequires: gcc\n";
+    std::fs::write(dir.join("foo.spec"), text).unwrap();
+    // As VS Code encodes it.
+    let root = uri(&dir).replace('+', "%2B");
+    let mut server = Server::start(&["--linter", "none", "--no-shellcheck"]);
+    let spec = format!("{root}/foo.spec");
+    server.open(&spec, "Name: foo\n");
+    server.diagnostics(&uri(&dir.join("foo.spec")), 1);
+    // The text of the editor still wins over the file, once checked again.
+    let changed = json!({"changes": [{"uri": spec, "type": 2}]});
+    server.notify("workspace/didChangeWatchedFiles", changed);
+    let published = server.wait(|m| m["method"] == "textDocument/publishDiagnostics");
+    assert_eq!(published["params"]["version"], 1, "{published}");
+    assert!(
+        server
+            .request("textDocument/documentSymbol", json!({"textDocument": {"uri": spec}}))
+            .is_array()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
