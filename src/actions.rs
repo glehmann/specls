@@ -38,6 +38,7 @@ pub fn actions(
         .filter_map(|d| fix(doc, d))
         .chain(removed.clone().filter_map(|d| remove_unused(doc, d)))
         .chain(removed.filter_map(|d| remove_duplicate(doc, d)))
+        .chain(diagnostics.iter().filter_map(|d| shellcheck_fix(doc, d, current)))
         .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
@@ -114,6 +115,30 @@ fn fix(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
         diagnostics: Some(vec![diagnostic.clone()]),
         edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
         is_preferred: Some(true),
+        ..Default::default()
+    })
+}
+
+/// Apply shellcheck's own fix of a finding, which `current`, the findings of
+/// the text of `doc`, hold: not all the editors send it back.
+fn shellcheck_fix(
+    doc: &Document,
+    diagnostic: &Diagnostic,
+    current: &[Diagnostic],
+) -> Option<CodeAction> {
+    let same = |c: &&Diagnostic| {
+        c.source.as_deref() == Some("shellcheck")
+            && (&c.range, &c.code, &c.message)
+                == (&diagnostic.range, &diagnostic.code, &diagnostic.message)
+    };
+    let found = current.iter().find(same)?;
+    let edits: Vec<TextEdit> = serde_json::from_value(found.data.clone()?).ok()?;
+    let Some(NumberOrString::String(code)) = &found.code else { return None };
+    Some(CodeAction {
+        title: format!("Apply ShellCheck's fix for {code}"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
         ..Default::default()
     })
 }

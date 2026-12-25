@@ -10,7 +10,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
-use lsp_types::{CodeDescription, Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range};
+use lsp_types::{
+    CodeDescription, Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range, TextEdit,
+};
 
 use crate::document::Document;
 use crate::sysmacros::Rpm;
@@ -119,8 +121,41 @@ fn diagnostic(doc: &Document, script: &Script, comment: &serde_json::Value) -> O
         message: format!("{code} {}", comment["message"].as_str()?),
         code: Some(NumberOrString::String(code)),
         source: Some("shellcheck".into()),
+        data: edits(doc, script, &comment["fix"], &position)
+            .and_then(|edits| serde_json::to_value(edits).ok()),
         ..Default::default()
     })
+}
+
+/// The edits of a `fix` of shellcheck, with the function giving a position in
+/// the spec, unless it replaces a macro, which shellcheck saw masked.
+fn edits(
+    doc: &Document,
+    script: &Script,
+    fix: &serde_json::Value,
+    position: &dyn Fn(u32, u32) -> Position,
+) -> Option<Vec<TextEdit>> {
+    let masked: Vec<&str> = script.text.lines().collect();
+    let edits: Vec<TextEdit> = fix["replacements"]
+        .as_array()?
+        .iter()
+        .map(|r| {
+            let number = |key: &str| r[key].as_u64().map(|n| n as u32);
+            let (line, column) = (number("line")?, number("column")?);
+            let (end_line, end_column) = (number("endLine")?, number("endColumn")?);
+            let range = Range::new(position(line, column), position(end_line, end_column));
+            let length = end_column.checked_sub(column).filter(|_| line == end_line)? as usize;
+            let seen = masked.get(line as usize - 1)?.chars().skip(column as usize - 1);
+            let replaced = &doc.text[doc.offset(range.start)..doc.offset(range.end)];
+            let new = r["replacement"].as_str()?;
+            // A % would start a macro.
+            (seen.take(length).eq(replaced.chars()) && !new.contains('%'))
+                .then(|| TextEdit::new(range, new.to_string()))
+        })
+        .collect::<Option<_>>()?;
+    // The order of two edits at the same place would not be sure.
+    let alone = |i: usize| edits[..i].iter().all(|e| e.range.start != edits[i].range.start);
+    (!edits.is_empty() && (0..edits.len()).all(alone)).then_some(edits)
 }
 
 /// The shell scripts of `doc`, masked: the bodies of its sections but those
@@ -332,5 +367,39 @@ echo $1
                 (at, "SC2086 Double quote to prevent globbing and word splitting.".to_string()),
             ]
         );
+    }
+
+    /// The script of `doc` once all the fixes of shellcheck for `code` are applied.
+    fn fixed(text: &str, code: &str) -> String {
+        let d = doc(text);
+        let found = check(&d, &[], None).unwrap();
+        let mut edits: Vec<TextEdit> = found
+            .into_iter()
+            .filter(|f| f.code == Some(NumberOrString::String(code.into())))
+            .filter_map(|f| serde_json::from_value::<Vec<TextEdit>>(f.data?).ok())
+            .flatten()
+            .collect();
+        edits.sort_by_key(|e| std::cmp::Reverse(e.range.start));
+        let mut text = d.text.clone();
+        for e in edits {
+            text.replace_range(d.offset(e.range.start)..d.offset(e.range.end), &e.new_text);
+        }
+        text
+    }
+
+    #[test]
+    fn fixes_are_those_of_shellcheck_in_the_spec() {
+        if Command::new("shellcheck").arg("--version").output().is_err() {
+            return;
+        }
+        let text = "Name: x\n%install\n\trm %{buildroot}/é/$dir%{x} && ls `pwd`\n";
+        assert_eq!(
+            fixed(text, "SC2086"),
+            text.replace("%{buildroot}/é/$dir%{x}", "%{buildroot}/é/\"$dir%{x}\"")
+        );
+        // Not the one that would replace a macro.
+        let text = "Name: x\n%post\nls `echo %{x}`\n";
+        let new = fixed(text, "SC2006");
+        assert!(new == text || new == text.replace("`echo %{x}`", "$(echo %{x})"), "{new}");
     }
 }

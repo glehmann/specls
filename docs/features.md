@@ -87,6 +87,8 @@ Other actions:
 - **Fix a typo**: for `package-not-found` and `undefined-macro`, specls offers up to three similar names, like
   `openssl-devel` for `opensl-devel`. The packages are those of the workspace and of the repositories, and the macros
   those of the spec and of rpm.
+- **Apply ShellCheck's fix**: for its findings that have one, like the quotes around `$dir`. specls offers none that
+  would replace a macro, which ShellCheck doesn't see.
 - **Suppress a finding**: specls adds an `addFilter` to the rpmlintrc that the linter loads for the spec, and creates it
   when there is none. specls writes the file itself, rather than leave it in a buffer to save, and lints the open specs
   again.
