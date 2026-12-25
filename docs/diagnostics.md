@@ -70,6 +70,7 @@ specls adds checks of its own, on what the linters don't see:
 | --- | --- |
 | Syntax errors | An `%if` without `%endif`, an unclosed `%{`… They appear at once, before the linter, but on the line you type, only with its findings. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. When rpm reports an error on the same line, only the error of rpm appears. |
 | `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
+| `source-not-found` | A `Source` tag whose file is neither beside the spec, nor in `../SOURCES`, nor in the list of the sources kept elsewhere: `sources`, as in Fedora, or `../SOURCES/sha1.lst`, as in Mageia. |
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
 | `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
 | `duplicate-number` | A `Patch` or a `Source` whose number another one already has, like a second `Patch42`. rpm rejects the spec, but doesn't tell the line. It is an error. |
@@ -83,7 +84,11 @@ specls adds checks of its own, on what the linters don't see:
 
 ### What the checks skip
 
-The patch checks skip what they can't be sure of, like sources whose macros are not simple.
+The checks of the patches and sources skip what they can't be sure of, like sources whose macros are not simple, and the
+URLs. `source-not-found` needs a list of the sources kept elsewhere: without one, a missing file may just be stored
+there. It also skips a spec that another spec beside it names, because its sources may only exist during the build of the
+other one.
+
 `duplicate-number` skips the branches of a conditional that exclude each other, or that the build skips.
 
 `undefined-macro` skips the uses it can't be sure of:

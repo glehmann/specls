@@ -197,12 +197,18 @@ fn patches(doc: &Document) -> Vec<Diagnostic> {
     let Some(dir) = links::doc_dir(doc) else { return Vec::new() };
     let tags = tags(doc);
     let mut found = Vec::new();
-    for tag in tags.iter().filter(|t| t.patch) {
-        if let Some(value) = &tag.value
-            && !value.contains("://")
-            && links::local_path(&dir, value).is_none()
-        {
+    let stored = stored_sources(&dir).filter(|_| !built_by_another(doc, &dir));
+    for tag in &tags {
+        let Some(value) = tag.value.as_deref().filter(|v| !v.contains("://")) else { continue };
+        if links::local_path(&dir, value).is_some() {
+            continue;
+        }
+        if tag.patch {
             found.push(warning(tag.range, "patch-not-found", value));
+        } else if let Some(stored) = &stored
+            && !links::basename(value).is_some_and(|name| stored.contains(name))
+        {
+            found.push(warning(tag.range, "source-not-found", value));
         }
     }
     // On the last patch, else at the top.
@@ -212,6 +218,40 @@ fn patches(doc: &Document) -> Vec<Diagnostic> {
     );
     found.extend(unapplied(doc, &tags));
     found
+}
+
+/// Whether another spec beside `doc` names it: it may be a source that this
+/// spec builds, with files that only exist during the build.
+fn built_by_another(doc: &Document, dir: &Path) -> bool {
+    let Some(path) = links::doc_path(doc) else { return false };
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "spec") && *p != path)
+            .any(|p| std::fs::read_to_string(p).is_ok_and(|text| text.contains(name)))
+    })
+}
+
+/// The sources kept out of the repository of the spec, from the list of their
+/// checksums: `sources`, as in Fedora, or `SOURCES/sha1.lst`, as in Mageia.
+/// `None` without a list, as nothing tells then where the sources are.
+fn stored_sources(dir: &Path) -> Option<HashSet<String>> {
+    let text = ["sources", "../SOURCES/sha1.lst"]
+        .iter()
+        .find_map(|list| std::fs::read_to_string(dir.join(list)).ok())?;
+    let name = |line: &str| {
+        // `SHA512 (foo.tgz) = 1234…`, or `1234…  foo.tgz`.
+        let (name, checksum) = line
+            .split_once(" (")
+            .and_then(|(_, rest)| rest.rsplit_once(") = "))
+            .or_else(|| line.split_once(char::is_whitespace).map(|(sum, name)| (name, sum)))?;
+        let hexadecimal = checksum.len() >= 32 && checksum.bytes().all(|b| b.is_ascii_hexdigit());
+        hexadecimal.then(|| name.trim_start().to_string())
+    };
+    let names: HashSet<String> = text.lines().filter_map(|l| name(l.trim())).collect();
+    // Another file may have this name.
+    (!names.is_empty() || text.trim().is_empty()).then_some(names)
 }
 
 /// The patch files of the spec's directory named neither by the spec, when it
@@ -733,6 +773,53 @@ Name: %{srcname}
         assert_eq!(applied_by("%patch -P3 -P4"), [3, 4]);
         assert_eq!(applied_by("%patch 5 6 -p1"), [5, 6]);
         assert_eq!(applied_by("%patch -p1"), [0]);
+    }
+
+    #[test]
+    fn sources_are_found_or_stored() {
+        let dir = std::env::temp_dir().join(format!("specls-sources-{}", std::process::id()));
+        let (specs, sources) = (dir.join("SPECS"), dir.join("SOURCES"));
+        std::fs::create_dir_all(&specs).unwrap();
+        std::fs::create_dir_all(&sources).unwrap();
+        std::fs::write(specs.join("a.conf"), "").unwrap();
+        std::fs::write(sources.join("b.conf"), "").unwrap();
+        let text = "\
+Name: foo
+Version: 1
+Source0: %{name}-%{version}.tgz
+Source1: a.conf
+Source2: b.conf
+Source3: https://example.org/c.tgz
+Source4: %{unknown}.tgz
+Source5: with space.der
+Source6: missing.tgz
+";
+        let uri = links::file_uri(&specs.join("foo.spec")).unwrap();
+        let d = Document::new(&mut parser(), uri, 1, text.into()).unwrap();
+        let found = || -> Vec<(u32, String)> {
+            diagnostics(&d, None).into_iter().map(|d| (d.range.start.line, d.message)).collect()
+        };
+        // Nothing tells whether they are stored elsewhere.
+        assert_eq!(found(), []);
+        std::fs::write(specs.join("sources"), "not a list of checksums\n").unwrap();
+        assert_eq!(found(), []);
+        let sum = "0123456789abcdef".repeat(4);
+        let missing = [(8, "source-not-found missing.tgz".to_string())];
+        let lines = format!("{sum}  foo-1.tgz\n{sum}  with space.der\n");
+        std::fs::write(specs.join("sources"), &lines).unwrap();
+        assert_eq!(found(), missing);
+        let tagged = format!("SHA512 (foo-1.tgz) = {sum}\nSHA512 (with space.der) = {sum}\n");
+        std::fs::write(specs.join("sources"), tagged).unwrap();
+        assert_eq!(found(), missing);
+        std::fs::remove_file(specs.join("sources")).unwrap();
+        std::fs::write(sources.join("sha1.lst"), lines).unwrap();
+        assert_eq!(found(), missing);
+        std::fs::write(specs.join("bar.spec"), "Name: bar\n").unwrap();
+        assert_eq!(found(), missing);
+        // It may build foo.spec, with files of its own.
+        std::fs::write(specs.join("bar.spec"), "Name: bar\nSource1: foo.spec\n").unwrap();
+        assert_eq!(found(), []);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
