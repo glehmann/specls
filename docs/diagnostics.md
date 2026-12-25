@@ -5,7 +5,8 @@ works, and when a check reports nothing. The [README](../README.md#diagnostics) 
 
 ## When specls lints
 
-The linter checks the spec 300 ms after its last change, and its findings appear on the lines they are about.
+specls checks the spec 150 ms after its last change. Its own findings appear first, then those of the linter and of
+shellcheck, which are slower. Until they end, their previous findings stay.
 
 - specls lints the buffer, not the file on disk, so you don't need to save the spec.
 - specls also lints all the specs of the workspace, as they are on disk, for the workspace diagnostics of the editor,

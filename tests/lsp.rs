@@ -1,6 +1,7 @@
 //! The server through the protocol, for the findings that depend on the order of the messages.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -23,8 +24,22 @@ impl Server {
 
     /// Start it with the workspace at the URI `root`, if any.
     fn start_in(root: Value, args: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_specls"))
-            .args(args)
+        Self::spawn(root, Command::new(env!("CARGO_BIN_EXE_specls")).args(args))
+    }
+
+    /// Start it with `script` as rpmlint, in `dir`.
+    fn start_with_rpmlint(dir: &Path, script: &str) -> Self {
+        let rpmlint = dir.join("rpmlint");
+        std::fs::write(&rpmlint, format!("#!/bin/sh\n{script}")).unwrap();
+        std::fs::set_permissions(&rpmlint, PermissionsExt::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let mut command = Command::new(env!("CARGO_BIN_EXE_specls"));
+        command.args(["--linter", "rpmlint", "--no-shellcheck"]).env("PATH", path);
+        Self::spawn(Value::Null, &mut command)
+    }
+
+    fn spawn(root: Value, command: &mut Command) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -104,6 +119,15 @@ impl Server {
         self.notify("textDocument/didOpen", json!({"textDocument": document}));
     }
 
+    /// Insert `text` at the end of `line`, or as a line before it when it ends one.
+    fn insert(&mut self, uri: &str, version: i64, line: u32, text: &str) {
+        let character = if text.ends_with('\n') { 0 } else { 999 };
+        let at = json!({"line": line, "character": character});
+        let change = json!({"textDocument": {"uri": uri, "version": version},
+            "contentChanges": [{"range": {"start": at, "end": at}, "text": text}]});
+        self.notify("textDocument/didChange", change);
+    }
+
     /// The titles of the actions on `diagnostic`, as the editor holds it.
     fn actions(&mut self, uri: &str, diagnostic: &Value) -> Vec<String> {
         let params = json!({
@@ -137,6 +161,27 @@ fn uri(path: &Path) -> String {
 
 fn with_code<'a>(diagnostics: &'a [Value], code: &str) -> Vec<&'a Value> {
     diagnostics.iter().filter(|d| d["code"] == code).collect()
+}
+
+#[test]
+fn the_findings_of_specls_do_not_wait_for_the_linter() {
+    let dir = directory("order");
+    let spec = uri(&dir.join("foo.spec"));
+    let mut server =
+        Server::start_with_rpmlint(&dir, "sleep 0.3; echo 'foo.spec:1: W: no-license'");
+    server.open(&spec, "Name: foo\nBuildRequires: gcc\nBuildRequires: gcc\n");
+    let found = server.diagnostics(&spec, 1);
+    assert_eq!(with_code(&found, "duplicate-dependency").len(), 1);
+    assert!(with_code(&found, "no-license").is_empty());
+    let found = server.diagnostics(&spec, 1);
+    assert_eq!(with_code(&found, "duplicate-dependency").len(), 1);
+    assert_eq!(with_code(&found, "no-license").len(), 1);
+    // The finding of the linter stays while it runs again.
+    server.insert(&spec, 2, 2, "BuildRequires: g++\n");
+    for _ in 0..2 {
+        assert_eq!(with_code(&server.diagnostics(&spec, 2), "no-license").len(), 1);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
