@@ -76,7 +76,8 @@
         "scopeName": "source.rpmspec",
         "path": "./syntaxes/rpmspec.tmLanguage.json",
         "embeddedLanguages": {
-          "meta.embedded.block.shellscript": "shellscript"
+          "meta.embedded.block.shellscript": "shellscript",
+          "meta.embedded.block.lua": "lua"
         }
       },
       {

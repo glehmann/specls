@@ -319,9 +319,11 @@
   "%{" @punctuation.special
   "}" @punctuation.special) @none
 
-(macro_expansion
+; The argument of %{lua:...} is code, which the injections highlight
+((macro_expansion
   (builtin) @constant.builtin
   argument: (_) @variable.parameter)
+  (#not-eq? @constant.builtin "lua:"))
 
 (macro_expansion
   (identifier) @constant.macro)

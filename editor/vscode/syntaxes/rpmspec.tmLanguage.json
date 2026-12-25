@@ -2,10 +2,13 @@
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "RPM Spec",
   "scopeName": "source.rpmspec",
-  "comment": "A simple grammar, for the colors before the semantic tokens of specls, with their fallback scopes, and for the shell code of the scriptlets, which they leave out. A section runs until the next section header.",
+  "comment": "A simple grammar, for the colors before the semantic tokens of specls, with their fallback scopes, and for the shell and Lua code, which they leave out. A section runs until the next section header.",
   "patterns": [
     {
       "include": "#comment"
+    },
+    {
+      "include": "#lua-scriptlet"
     },
     {
       "include": "#scriptlet"
@@ -42,6 +45,37 @@
     "comment": {
       "match": "^\\s*#.*$",
       "name": "comment.line.number-sign.rpmspec"
+    },
+    "lua-scriptlet": {
+      "begin": "^(%(?:pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun)))\\b(.*-p\\s*<lua>.*)$",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.namespace.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
+        }
+      },
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "patterns": [
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#definition"
+        },
+        {
+          "include": "#macro"
+        },
+        {
+          "include": "source.lua"
+        }
+      ],
+      "contentName": "meta.embedded.block.lua"
     },
     "scriptlet": {
       "begin": "^(%(?:prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun)))\\b(.*)$",
@@ -243,6 +277,9 @@
           "name": "constant.character.escape.rpmspec"
         },
         {
+          "include": "#lua-macro"
+        },
+        {
           "begin": "%\\{",
           "end": "\\}",
           "name": "entity.name.function.preprocessor.rpmspec",
@@ -255,6 +292,48 @@
         {
           "match": "%[?!]*[A-Za-z_]\\w*",
           "name": "entity.name.function.preprocessor.rpmspec"
+        }
+      ]
+    },
+    "lua-macro": {
+      "begin": "%\\{lua:",
+      "beginCaptures": {
+        "0": {
+          "name": "entity.name.function.preprocessor.rpmspec"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "entity.name.function.preprocessor.rpmspec"
+        }
+      },
+      "contentName": "meta.embedded.block.lua",
+      "patterns": [
+        {
+          "include": "#macro"
+        },
+        {
+          "include": "#lua-table"
+        },
+        {
+          "include": "source.lua"
+        }
+      ]
+    },
+    "lua-table": {
+      "comment": "The braces of the code, for the macro to end at its own.",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#macro"
+        },
+        {
+          "include": "#lua-table"
+        },
+        {
+          "include": "source.lua"
         }
       ]
     }

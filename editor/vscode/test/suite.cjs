@@ -41,11 +41,21 @@ exports.run = async () => {
   assert.match(scope("Name:"), /entity\.name\.type\.rpmspec/);
   assert.match(scope("%build"), /entity\.name\.namespace\.rpmspec/);
   assert.match(scope("echo"), /meta\.embedded\.block\.shellscript.*support\.function/);
+  // the Lua code, until the brace of its macro, and not the one of a table
+  assert.match(scope("os.remove"), /meta\.embedded\.block\.lua.*support\.function/);
+  assert.match(scope("tonumber"), /meta\.embedded\.block\.lua.*support\.function/);
+  assert.match(scope("print"), /meta\.embedded\.block\.lua.*support\.function/);
+  assert.strictEqual(scope("}%{?dist}"), "source.rpmspec entity.name.function.preprocessor.rpmspec");
 
   // the server: its semantic tokens, and its completion
   const tokens = await semanticTokens(uri);
   assert.deepStrictEqual(tokens[0], [0, 0, 5, "type"], JSON.stringify(tokens));
   assert.ok(tokens.some(([line, , , type]) => line === 10 && type === "macro"), JSON.stringify(tokens));
+  const lua = doc.getText().split("\n").findIndex((line) => line.includes("tonumber"));
+  assert.deepStrictEqual(
+    tokens.filter(([line]) => line >= lua && line <= lua + 1).map(([, , length, type]) => [length, type]),
+    [[3, "parameter"], [3, "macro"]],
+  );
   const completion = await vscode.commands.executeCommand(
     "vscode.executeCompletionItemProvider", uri, new vscode.Position(5, 0),
   );

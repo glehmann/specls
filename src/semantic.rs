@@ -259,6 +259,33 @@ mod tests {
     }
 
     #[test]
+    fn the_lua_code_is_left_to_the_editor() {
+        let tokens = decoded(
+            "\
+%global next %{lua:
+  print(1 + tonumber(\"%{ver}\"));
+  print(2);
+}
+%global base %{basename:/a/b}
+",
+        );
+        let words: Vec<(u32, &str)> = tokens.iter().map(|(l, _, w, _)| (*l, w.as_str())).collect();
+        assert_eq!(
+            words,
+            [
+                (0, "global"),
+                (0, "next"),
+                (0, "lua:"),
+                (1, "ver"),
+                (4, "global"),
+                (4, "base"),
+                (4, "basename:"),
+                (4, "/a/b"),
+            ]
+        );
+    }
+
+    #[test]
     fn the_query_of_the_grammar_is_valid() {
         assert!(QUERY.1.iter().any(Option::is_some));
     }
