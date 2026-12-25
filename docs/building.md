@@ -16,6 +16,9 @@ To build a static binary, which runs in containers of any distribution:
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl
 ```
 
+The other builds, like those of macOS and Windows, download the static binary of their version for `--container`. That
+version must be released: until then, use a static binary to try `--container`.
+
 `cargo test` runs the unit tests, and `tests/lsp.rs`, which runs the server through the protocol. The VS Code extension
 has its own tests, in `editor/vscode`: `npm test` runs them in VS Code.
 

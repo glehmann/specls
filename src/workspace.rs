@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{FileSystemWatcher, GlobPattern};
 
-use crate::lint;
+use crate::{container, lint};
 
 /// How deep the specs are looked for under the roots: `<package>/` for
 /// dist-git, `<repository>/<package>/` for the projects of several
@@ -46,7 +46,8 @@ impl Workspace {
     pub fn relative(&self, spec: &Path) -> String {
         let inside = self.roots.iter().find_map(|root| spec.strip_prefix(root).ok());
         let path = inside.or_else(|| spec.file_name().map(Path::new)).unwrap_or(spec);
-        path.to_string_lossy().into_owned()
+        let path = path.to_string_lossy();
+        if cfg!(windows) { path.replace('\\', "/") } else { path.into_owned() }
     }
 
     pub fn specs(&self) -> Vec<PathBuf> {
@@ -64,7 +65,13 @@ impl Workspace {
     /// rpmlintrc files, and the configuration.
     pub fn watchers(&self) -> Vec<FileSystemWatcher> {
         let globs = ["**/*.spec".to_string(), "**/*rpmlintrc".to_string()];
-        let configs = self.configs.iter().map(|p| p.to_string_lossy().into_owned());
+        // With the drive of Windows as the editor writes it, `C:/`.
+        let configs = self.configs.iter().map(|p| {
+            let path = container::inner(p);
+            path.strip_prefix('/')
+                .filter(|p| p.get(1..2) == Some(":"))
+                .map_or(path.clone(), str::to_string)
+        });
         globs
             .into_iter()
             .chain(configs)
@@ -160,8 +167,11 @@ mod tests {
         // The configuration through a link, as some build tools give it.
         std::fs::write(root.join("lint/rpmlint.toml"), "").unwrap();
         std::fs::create_dir_all(dir.join("config")).unwrap();
-        std::os::unix::fs::symlink(root.join("lint/rpmlint.toml"), dir.join("config/rpmlint.toml"))
-            .unwrap();
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as symlink;
+        symlink(root.join("lint/rpmlint.toml"), dir.join("config/rpmlint.toml")).unwrap();
         let config = lint::Config {
             config: Some(dir.join("config")),
             rpmlintrc_dir: Some(root.join("lint")),

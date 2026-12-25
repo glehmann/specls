@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn specs_call_those_building_what_they_require() {
         let spec = |name: &str, text: &str| {
-            let uri = format!("file:///w/{name}.spec").parse().unwrap();
+            let uri = format!("file:///c:/w/{name}.spec").parse().unwrap();
             Packages::of(&Document::new(&mut parser(), uri, 1, text.into()).unwrap())
         };
         let specs = [

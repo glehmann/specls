@@ -575,7 +575,11 @@ pub fn buffer_copy(path: &Path, text: &str, tag: &str) -> Result<(PathBuf, PathB
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     for entry in std::fs::read_dir(spec_dir).into_iter().flatten().flatten() {
         if entry.file_name() != name {
-            let _ = std::os::unix::fs::symlink(entry.path(), dir.join(entry.file_name()));
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink;
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_file as symlink;
+            let _ = symlink(entry.path(), dir.join(entry.file_name()));
         }
     }
     let copy = dir.join(name);

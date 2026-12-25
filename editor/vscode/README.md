@@ -24,8 +24,11 @@ to the spec that provides it, or bump the release and add a changelog entry in o
 
 ## Getting started
 
-The extension includes the Linux server for x86_64 and arm64. On macOS or Windows, use VS Code Remote Development
-to open a Linux workspace over SSH, in a dev container or in WSL.
+The extension includes the server for Linux, macOS and Windows.
+
+On macOS or Windows, install Podman or Docker, then set `specls.container` to
+[the image of the distribution you target](#working-with-another-distribution). The container has the RPM tools that
+your system lacks. If your specs are in WSL, open them with the WSL extension of VS Code instead.
 
 specls uses `rpm` to read system macros. You can also install these optional tools: ShellCheck to check shell scripts,
 rpmlint or rpmcrab for more diagnostics, and `rpmspec`, from `rpm-build`, for macro expansion. If a tool that specls

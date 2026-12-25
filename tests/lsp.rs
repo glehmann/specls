@@ -1,7 +1,6 @@
 //! The server through the protocol, for the findings that depend on the order of the messages.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -27,11 +26,13 @@ impl Server {
         Self::spawn(root, Command::new(env!("CARGO_BIN_EXE_specls")).args(args))
     }
 
+    #[cfg(unix)]
     /// Start it with `script` as rpmlint, in `dir`.
     fn start_with_rpmlint(dir: &Path, script: &str) -> Self {
         let rpmlint = dir.join("rpmlint");
         std::fs::write(&rpmlint, format!("#!/bin/sh\n{script}")).unwrap();
-        std::fs::set_permissions(&rpmlint, PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&rpmlint, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
         let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
         let mut command = Command::new(env!("CARGO_BIN_EXE_specls"));
         command.args(["--linter", "rpmlint", "--no-shellcheck"]).env("PATH", path);
@@ -156,13 +157,14 @@ fn directory(name: &str) -> PathBuf {
 }
 
 fn uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    url::Url::from_file_path(path).unwrap().into()
 }
 
 fn with_code<'a>(diagnostics: &'a [Value], code: &str) -> Vec<&'a Value> {
     diagnostics.iter().filter(|d| d["code"] == code).collect()
 }
 
+#[cfg(unix)]
 #[test]
 fn the_findings_of_specls_do_not_wait_for_the_linter() {
     let dir = directory("order");
@@ -184,6 +186,7 @@ fn the_findings_of_specls_do_not_wait_for_the_linter() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn an_error_of_rpm_replaces_the_syntax_error_of_the_line_typed() {
     let dir = directory("typed");
@@ -297,9 +300,12 @@ fn a_typo_in_the_name_of_a_package_or_a_macro_is_fixed() {
     let packages = titles(server.actions(&foo, missing[0]));
     assert_eq!(packages, ["Change opensl-devel to openssl-devel"]);
     assert_eq!(titles(server.actions(&foo, missing[1])), ["Change barsita to barista"]);
-    let undefined = with_code(&found, "undefined-macro");
-    let macros = titles(server.actions(&foo, undefined[0]));
-    assert!(macros.contains(&"Change libnmae to libname".to_string()), "{macros:?}");
+    // It takes the macros of rpm.
+    if cfg!(target_os = "linux") {
+        let undefined = with_code(&found, "undefined-macro");
+        let macros = titles(server.actions(&foo, undefined[0]));
+        assert!(macros.contains(&"Change libnmae to libname".to_string()), "{macros:?}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

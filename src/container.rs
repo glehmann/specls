@@ -6,10 +6,8 @@
 
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufReader, IsTerminal};
-use std::os::fd::AsFd;
-use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -75,22 +73,70 @@ elif command -v zypper >/dev/null; then for p in $need; do zypper -n install $p 
   && macros && zypper -n refresh; \
 fi";
 
-/// Whether specls runs in a container, of podman or docker: its macros, its linter and its repositories are
-/// then those of the distribution of the specs.
-/// The cache directory of specls, in `XDG_CACHE_HOME`, else `~/.cache`.
+/// Installs the binary of the release of this version for Linux, when this specls can't run in the
+/// container: on macOS and Windows, or when it is not static.
+const SPECLS: &str = concat!(
+    "\
+u=https://github.com/glehmann/specls/releases/download/",
+    env!("CARGO_PKG_VERSION"),
+    "/specls-",
+    env!("CARGO_PKG_VERSION"),
+    "-$(uname -m)-unknown-linux-musl.tar.gz; \
+for p in tar gzip; do command -v $p >/dev/null || dnf -y install $p || yum -y install $p \
+  || zypper -n install $p; done; \
+{ curl -sSfL -o /tmp/specls.tar.gz $u || wget -q -O /tmp/specls.tar.gz $u; } \
+  && tar -xzf /tmp/specls.tar.gz -C /usr/local/bin specls && rm /tmp/specls.tar.gz"
+);
+
+/// Whether this binary runs in a container of any distribution.
+const STATIC: bool = cfg!(all(target_os = "linux", target_env = "musl"));
+
+/// The cache directory of specls, in `XDG_CACHE_HOME`, else `~/.cache`, else the one of Windows.
 pub fn cache_dir() -> Result<PathBuf> {
     let dir = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")));
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
     Ok(dir.context("no cache directory: give --macro-cache")?.join("specls"))
 }
 
+/// Whether specls runs in a container, of podman or docker: its macros, its linter and its
+/// repositories are then those of the distribution of the specs.
 pub fn inside() -> bool {
-    ["/run/.containerenv", "/.dockerenv"].iter().any(|p| std::path::Path::new(p).exists())
+    ["/run/.containerenv", "/.dockerenv"].iter().any(|p| Path::new(p).exists())
+}
+
+/// The path in the container of `path`, on the host: the same one, but on Windows, where
+/// `C:\\specs` is `/C:/specs`. The URI that the editor gives it, `file:///C:/specs`, then names it
+/// in the container too.
+pub fn inner(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) { from_windows(&path) } else { path.into_owned() }
+}
+
+fn from_windows(path: &str) -> String {
+    // What canonicalize() adds.
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path).replace('\\', "/");
+    if path.get(1..2) == Some(":") { format!("/{path}") } else { path }
+}
+
+/// The options mounting `dir` in the container. The editors of Windows write the letter of the
+/// drive in lower or upper case, so it is mounted at both.
+fn mount(dir: &Path) -> Vec<String> {
+    let (source, target) = (dir.to_string_lossy(), inner(dir));
+    let source = source.strip_prefix(r"\\?\").unwrap_or(&source);
+    let mut targets = vec![target.clone()];
+    if cfg!(windows) && target.get(2..3) == Some(":") {
+        let (drive, rest) = target.split_at(2);
+        targets = vec![drive.to_lowercase() + rest, drive.to_uppercase() + rest];
+    }
+    // Not with -v, which splits the paths at `:`.
+    let option = |target| format!("--mount=type=bind,\"source={source}\",\"target={target}\"");
+    targets.into_iter().map(option).collect()
 }
 
 /// Runs specls in a container of `image`, with `args`, for the editor: the paths of `mounts` and
-/// the current directory, the root of the workspace, are shared at the same path.
+/// the current directory, the root of the workspace, are shared at the path that [`inner`] gives.
 pub fn serve(
     image: &str,
     mut args: Vec<String>,
@@ -98,9 +144,6 @@ pub fn serve(
     rpmlint: bool,
     shellcheck: bool,
 ) -> Result<()> {
-    if !cfg!(target_env = "musl") {
-        bail!("--container needs a static specls, like the binaries of its releases");
-    }
     let engine = ["podman", "docker"]
         .into_iter()
         .find(|e| Command::new(e).arg("--version").output().is_ok_and(|o| o.status.success()))
@@ -112,7 +155,7 @@ pub fn serve(
         );
         return Ok(());
     }
-    // The specls of the container is this one, with the same capabilities.
+    // The specls of the container has the same version, with the same capabilities.
     let mut input = BufReader::new(std::io::stdin());
     let Some(Message::Request(initialize)) = Message::read(&mut input)? else {
         bail!("the editor did not start with initialize");
@@ -146,20 +189,25 @@ pub fn serve(
     if !args.iter().any(|a| a == "--macro-cache") {
         let cache = cache_dir()?.join(&tag);
         std::fs::create_dir_all(&cache)?;
-        args.extend(["--macro-cache".into(), cache.to_string_lossy().into_owned()]);
+        args.extend(["--macro-cache".into(), inner(&cache)]);
         mounts.push(cache);
     }
     let cwd = std::env::current_dir()?;
     mounts.push(cwd.clone());
     let mut cmd = Command::new(engine);
     cmd.args(["run", "--rm", "-i", "--network=none", "--security-opt", "label=disable"]);
-    // Rootless podman's root is the user; docker's is the host's root.
+    // Rootless podman's root is the user; docker's is the host's root, but in the virtual machine
+    // it runs on macOS and Windows, which gives the files to the user.
+    #[cfg(target_os = "linux")]
     if engine == "docker" {
+        use std::os::unix::fs::MetadataExt;
         let me = std::fs::metadata("/proc/self")?;
         cmd.args(["--user", &format!("{}:{}", me.uid(), me.gid()), "-e", "HOME=/tmp"]);
     }
-    let exe = std::env::current_exe()?.canonicalize()?;
-    cmd.args(["-v", &format!("{}:/usr/local/bin/specls:ro", exe.display())]);
+    if STATIC {
+        let exe = std::env::current_exe()?.canonicalize()?;
+        cmd.args(["-v", &format!("{}:/usr/local/bin/specls:ro", exe.display())]);
+    }
     // A file is shared by its directory, to see it when it is replaced. The engines refuse to
     // mount two volumes at the same path.
     let dirs: BTreeSet<PathBuf> = mounts
@@ -167,10 +215,8 @@ pub fn serve(
         .filter_map(|path| path.canonicalize().ok())
         .map(|path| if path.is_dir() { path } else { path.parent().unwrap_or(&path).into() })
         .collect();
-    for dir in dirs {
-        cmd.args(["-v", &format!("{0}:{0}", dir.display())]);
-    }
-    cmd.args(["-w", &cwd.to_string_lossy(), &tag, "specls"]).args(args);
+    cmd.args(dirs.iter().flat_map(|dir| mount(dir)));
+    cmd.args(["-w", &inner(&cwd), &tag, "specls"]).args(args);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("running {engine}: no standard input or output");
@@ -181,11 +227,18 @@ pub fn serve(
     let mut from = BufReader::new(from);
     Message::read(&mut from)?;
     std::thread::spawn(move || std::io::copy(&mut input, &mut to));
-    // Not through `stdout()`, which holds the end of a message until a line end.
-    std::io::copy(
-        &mut from,
-        &mut std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned()?),
-    )?;
+    // Not with `copy()`, as stdout holds the end of a message until a line end.
+    let mut out = std::io::stdout();
+    loop {
+        let bytes = from.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        out.write_all(bytes)?;
+        out.flush()?;
+        let read = bytes.len();
+        from.consume(read);
+    }
     std::process::exit(child.wait()?.code().unwrap_or(1));
 }
 
@@ -241,6 +294,9 @@ fn derived_image(
     if shellcheck {
         containerfile.push_str(&format!("RUN {SHELLCHECK}\n"));
     }
+    if !STATIC {
+        containerfile.push_str(&format!("RUN {SPECLS}\n"));
+    }
     let mut hasher = DefaultHasher::new();
     (&id, &containerfile).hash(&mut hasher);
     let tag = format!("specls-{:016x}", hasher.finish());
@@ -272,9 +328,35 @@ fn derived_image(
 
 /// Runs `cmd`, with its output on stderr, as stdout is the editor's.
 fn run(cmd: &mut Command) -> Result<()> {
-    let status = cmd.stdout(std::io::stderr().as_fd().try_clone_to_owned()?).status()?;
+    let status = cmd.stdout(std::io::stderr()).status()?;
     if !status.success() {
         bail!("{cmd:?} failed: {status}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_paths_of_windows_are_those_of_the_uris_in_the_container() {
+        assert_eq!(from_windows(r"C:\src\foo"), "/C:/src/foo");
+        assert_eq!(from_windows(r"\\?\C:\src\foo"), "/C:/src/foo");
+        assert_eq!(from_windows(r"lint\foo.toml"), "lint/foo.toml");
+    }
+
+    #[test]
+    fn a_directory_is_mounted_where_the_editor_names_it() {
+        let mounted = mount(Path::new(if cfg!(windows) { r"\\?\C:\a b" } else { "/a, b" }));
+        let expected: &[&str] = if cfg!(windows) {
+            &[
+                r#"--mount=type=bind,"source=C:\a b","target=/c:/a b""#,
+                r#"--mount=type=bind,"source=C:\a b","target=/C:/a b""#,
+            ]
+        } else {
+            &[r#"--mount=type=bind,"source=/a, b","target=/a, b""#]
+        };
+        assert_eq!(mounted, expected);
+    }
 }

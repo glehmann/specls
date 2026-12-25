@@ -8,8 +8,8 @@ distribution:
 specls --container registry.fedoraproject.org/fedora:45
 ```
 
-specls uses podman, or docker when podman is not installed. Its own binary must be static, like those of the releases
-and of the VS Code extension, to run in any image.
+specls uses podman, or docker when podman is not installed. On macOS and Windows, start the virtual machine of podman
+first, with `podman machine start`, or Docker Desktop.
 
 ## The image
 
@@ -27,6 +27,9 @@ after a `podman pull`, and then removes the previous one.
 
 When the distribution has no ShellCheck, or one too old, like XCP-ng 8.3, specls downloads the static binary of a
 shellcheck release from GitHub, on x86_64 and aarch64, and checks its checksum. `--no-shellcheck` installs none.
+
+The specls of the container is the static binary of the releases. When yours is another one, on macOS, on Windows or from
+the package of a distribution, specls downloads the one of the same version from GitHub, on x86_64 and aarch64.
 
 ## EPEL and CRB
 
@@ -48,13 +51,13 @@ specls --container localhost/almalinux-epel:10
 ## What the container sees
 
 The container runs with your rights on the files, and without network. specls mounts in it, at the same path as on the
-host:
+host, or at `/C:/src` for `C:\src` on Windows:
 
 - the root of the workspace, where the editor starts specls;
 - the files and directories of its options, like `--rpmlint-config`;
 - the directory of `--macro-cache`, so go to definition opens the macro files of the container. By default, it is a
   directory of `~/.cache/specls` named after the derived image, as each image has its own macro files;
-- its own binary, read-only.
+- its own binary, read-only, when it is static.
 
 ## What the container protects
 
@@ -75,6 +78,8 @@ project. Outside a container, specls runs no code of the specs by default, unles
   `IMAGE` has it.
 - The packages of the repositories come from dnf or yum: with zypper, there are none.
 - When `IMAGE` doesn't have rpm's manual, `--spec-doc` gives it from the host.
+- On Windows, specls doesn't mount the network paths, like those of WSL, `\\wsl.localhost\`: run specls in WSL for
+  them.
 
 ## In the editors
 

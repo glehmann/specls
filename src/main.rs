@@ -34,7 +34,6 @@ mod workspace;
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -216,6 +215,17 @@ struct Options {
     expanding: bool,
 }
 
+#[cfg(unix)]
+fn is_executable(file: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::PermissionsExt::mode(&file.permissions()) & 0o111 != 0
+}
+
+/// The suffix of its name tells it.
+#[cfg(windows)]
+fn is_executable(_: &std::fs::Metadata) -> bool {
+    true
+}
+
 /// The message naming the tools of `options` not on the `PATH`, if any.
 /// specls doesn't run a missing shellcheck, linter or rpmspec, and reports
 /// rpm's parse warnings itself without the linter. rpm expands the macros by
@@ -225,8 +235,8 @@ fn missing_tools(options: &mut Options) -> Option<String> {
     let installed = |name: &str| {
         std::env::var_os("PATH").is_some_and(|path| {
             std::env::split_paths(&path).any(|dir| {
-                std::fs::metadata(dir.join(name))
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                std::fs::metadata(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+                    .is_ok_and(|m| m.is_file() && is_executable(&m))
             })
         })
     };
@@ -246,6 +256,13 @@ fn missing_tools(options: &mut Options) -> Option<String> {
         options.expanding = false;
     }
     let (last, rest) = missing.split_last()?;
+    if !cfg!(target_os = "linux") {
+        return Some(format!(
+            "specls didn't find {}. To check the specs with the tools of their distribution, \
+             run specls in a container of it, with `--container IMAGE`.",
+            missing.join(", ")
+        ));
+    }
     Some(match rest {
         [] => format!("specls didn't find {last}: please install it."),
         _ => format!("specls didn't find {} and {last}: please install them.", rest.join(", ")),
@@ -304,10 +321,14 @@ fn main() -> Result<()> {
         let mut args = Vec::new();
         let mut rest = argv.iter();
         while let Some(arg) = rest.next() {
-            if arg == "--container" {
-                rest.next();
-            } else {
-                args.push(arg.clone());
+            match arg.as_str() {
+                "--container" => _ = rest.next(),
+                "--macro-cache" | "--spec-doc" | "--packages" | "--rpmlint-config"
+                | "--rpmlintrc-dir" => {
+                    args.push(arg.clone());
+                    args.extend(rest.next().map(|path| container::inner(path.as_ref())));
+                }
+                _ => args.push(arg.clone()),
             }
         }
         let mounts = [&options.spec_doc, &options.packages, &options.lint.rpmlintrc_dir]
@@ -812,16 +833,16 @@ impl Server {
             None => return Err(anyhow!("specls needs --macro-cache to share the spec rpm sees")),
         };
         let path = links::doc_path(doc).ok_or_else(|| anyhow!("not a file"))?;
-        let copy = cache.join("preprocessed").join(path.strip_prefix("/").unwrap_or(&path));
+        let copy = sysmacros::under(&cache.join("preprocessed"), &path);
         let text = expand::preprocessed(doc)?;
         if let Some(dir) = copy.parent() {
             std::fs::create_dir_all(dir)?;
         }
         if copy.exists() {
-            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644))?;
+            std::fs::remove_file(&copy)?;
         }
         std::fs::write(&copy, text)?;
-        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o444))?;
+        sysmacros::protect(&copy)?;
         let uri =
             links::file_uri(&copy).ok_or_else(|| anyhow!("not a path: {}", copy.display()))?;
         if self.show_document {

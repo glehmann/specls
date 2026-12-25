@@ -59,7 +59,7 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
 ### Install
 
 - **VS Code:** Install the extension from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=specls.specls)
-  or [Open VSX](https://open-vsx.org/extension/specls/specls). It includes the Linux server for x86_64 and arm64.
+  or [Open VSX](https://open-vsx.org/extension/specls/specls). It includes the server for Linux, macOS and Windows.
   See the [VS Code setup instructions](editor/vscode/README.md#getting-started).
 
 - **Fedora 43, 44, 45 and Rawhide:** Install from [COPR](https://copr.fedorainfracloud.org/coprs/glehmann/specls/):
@@ -77,10 +77,19 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
   sudo zypper install specls
   ```
 
-- **Cargo:** Run `cargo install specls` to build from source or `cargo binstall specls` to download the static binary.
+- **Cargo:** Run `cargo install specls` to build from source or `cargo binstall specls` to download the binary.
 
-- **Static binary:** Download the binary for your architecture from the [releases](https://github.com/glehmann/specls/releases).
-  Use this build if you plan to run specls with `--container`.
+- **Binary:** Download the one for Linux, macOS or Windows from the [releases](https://github.com/glehmann/specls/releases).
+
+On **macOS**, install Podman or Docker too, and run specls [in a container](#in-containers) of the distribution you
+target. The container has the RPM tools that your system lacks.
+
+On **Windows**, it depends on where your specs are:
+
+- **In WSL:** Install specls in WSL, as on Linux. Then run Neovim, Helix or Emacs in WSL, or open the folder from
+  Windows with the [WSL extension of VS Code](https://code.visualstudio.com/docs/remote/wsl) or the
+  [WSL support of Zed](https://zed.dev/docs/remote-development#wsl-support).
+- **On a Windows drive:** Install Podman or Docker, and run specls in a container, as on macOS.
 
 specls uses `rpm` to read system macros. Outside a container, you can also install these optional tools: ShellCheck to
 check shell scripts, rpmlint or rpmcrab for more diagnostics, and `rpmspec`, from `rpm-build`, for macro expansion.
@@ -241,8 +250,8 @@ specls can't check dependencies against the openSUSE repositories, and XCP-ng 8.
 AlmaLinux, Rocky Linux and CentOS Stream, many build dependencies come from EPEL and CRB.
 See [how to enable them](docs/containers.md#epel-and-crb).
 
-You'll need Podman or Docker and a static specls binary. The releases and the VS Code extension include one.
-specls builds the image on first use, which takes about a minute, then reuses it.
+You'll need Podman or Docker, on Linux, macOS or Windows. specls builds the image on first use, which takes about a
+minute, then reuses it.
 
 In a terminal, this command just prepares the image. Use the same command in your editor to see how Fedora expands
 macros, which `%if` branches it skips and whether its repositories provide your dependencies.

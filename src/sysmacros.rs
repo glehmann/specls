@@ -8,8 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -263,21 +262,38 @@ pub fn block(text: &str, line: usize) -> String {
 /// A read-only copy of `path` under `cache`, at its full path, refreshed when
 /// the original changed.
 fn cached_copy(cache: &Path, path: &Path) -> Result<PathBuf> {
-    let copy = cache.join(path.strip_prefix("/").unwrap_or(path));
+    let copy = under(cache, path);
     let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
     if modified(&copy).is_none() || modified(&copy) < modified(path) {
         if let Some(dir) = copy.parent() {
             fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
+        // It is read-only.
         if copy.exists() {
-            fs::set_permissions(&copy, fs::Permissions::from_mode(0o644))
-                .with_context(|| format!("replacing {}", copy.display()))?;
+            fs::remove_file(&copy).with_context(|| format!("replacing {}", copy.display()))?;
         }
         fs::copy(path, &copy)
             .with_context(|| format!("copying {} to {}", path.display(), copy.display()))?;
-        fs::set_permissions(&copy, fs::Permissions::from_mode(0o444))?;
+        protect(&copy)?;
     }
     Ok(copy)
+}
+
+/// The full path of `path` under `dir`, without the drive of Windows, `C:`, or `/C:` in a
+/// container: `join()` would give `path` itself for it, and no directory has such a name.
+pub fn under(dir: &Path, path: &Path) -> PathBuf {
+    let names = path.components().filter_map(|c| match c {
+        Component::Normal(name) if !name.to_string_lossy().ends_with(':') => Some(name),
+        _ => None,
+    });
+    dir.join(names.collect::<PathBuf>())
+}
+
+/// Make the file at `path` read-only.
+pub fn protect(path: &Path) -> Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    Ok(fs::set_permissions(path, permissions)?)
 }
 
 #[cfg(test)]
@@ -379,6 +395,15 @@ optflags              : -O2 -g
     }
 
     #[test]
+    fn the_copies_never_leave_their_directory() {
+        let dir = Path::new("cache");
+        assert_eq!(under(dir, Path::new("/a/foo.spec")), dir.join("a/foo.spec"));
+        assert_eq!(under(dir, Path::new("/c:/a/foo.spec")), dir.join("a/foo.spec"));
+        #[cfg(windows)]
+        assert_eq!(under(dir, Path::new(r"C:\a\foo.spec")), dir.join("a/foo.spec"));
+    }
+
+    #[test]
     fn cached_copies_are_read_only_and_refreshed() {
         let dir = std::env::temp_dir().join(format!("specls-test-{}", std::process::id()));
         let source = dir.join("src/macros.test");
@@ -392,7 +417,6 @@ optflags              : -O2 -g
         std::thread::sleep(std::time::Duration::from_millis(10));
         fs::write(&source, "%a 2\n").unwrap();
         assert_eq!(fs::read_to_string(cached_copy(&cache, &source).unwrap()).unwrap(), "%a 2\n");
-        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }
