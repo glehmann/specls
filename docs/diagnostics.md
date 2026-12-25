@@ -68,7 +68,7 @@ specls adds checks of its own, on what the linters don't see:
 
 | Check | What it reports |
 | --- | --- |
-| Syntax errors | An `%if` without `%endif`, an unclosed `%{`… They appear at once, before the linter. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. |
+| Syntax errors | An `%if` without `%endif`, an unclosed `%{`… They appear at once, before the linter, but on the line you type, only with its findings. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. When rpm reports an error on the same line, only the error of rpm appears. |
 | `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
 | `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |

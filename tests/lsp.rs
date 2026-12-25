@@ -185,6 +185,30 @@ fn the_findings_of_specls_do_not_wait_for_the_linter() {
 }
 
 #[test]
+fn an_error_of_rpm_replaces_the_syntax_error_of_the_line_typed() {
+    let dir = directory("typed");
+    let spec = uri(&dir.join("foo.spec"));
+    // An error on the lines without a version.
+    let script = "sleep 0.3; for f; do :; done; grep -n '<$' \"$f\" | sed 's/:.*/: E: specfile-error error: Version required/; s/^/foo.spec:/'";
+    let mut server = Server::start_with_rpmlint(&dir, script);
+    server.open(&spec, "Name: foo\nRequires: bar\nVersion: 1\n");
+    let codes = |server: &mut Server, version| {
+        let found = server.diagnostics(&spec, version);
+        ["syntax-error", "specfile-error"].map(|code| with_code(&found, code).len())
+    };
+    assert_eq!([codes(&mut server, 1), codes(&mut server, 1)], [[0, 0], [0, 0]]);
+    server.insert(&spec, 2, 1, " <");
+    assert_eq!([codes(&mut server, 2), codes(&mut server, 2)], [[0, 0], [0, 1]]);
+    // The finding of rpm stays until the linter ends.
+    server.insert(&spec, 3, 1, " 2");
+    assert_eq!([codes(&mut server, 3), codes(&mut server, 3)], [[0, 1], [0, 0]]);
+    // What rpm accepts is still reported, and at once on the other lines.
+    server.insert(&spec, 4, 2, "%if 1\n");
+    assert_eq!([codes(&mut server, 4), codes(&mut server, 4)], [[0, 0], [1, 0]]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_duplicate_is_removed_only_while_it_is_one() {
     let dir = directory("removal");
     let spec = uri(&dir.join("foo.spec"));

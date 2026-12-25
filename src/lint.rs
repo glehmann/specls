@@ -1,5 +1,6 @@
 //! Linting with rpmlint, or rpmcrab, on a background thread.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -151,8 +152,9 @@ fn built(doc: &Document) -> Names {
 
 /// Work for the lint thread.
 pub enum Job {
-    /// The text of an open document, linted once it stops changing.
-    Lint { uri: Uri, version: i32, text: String },
+    /// The text of an open document, linted once it stops changing, and its
+    /// syntax errors `held` back until the linter ends, as they are being typed.
+    Lint { uri: Uri, version: i32, text: String, held: Vec<Diagnostic> },
     /// A document closed: its spec is linted as it is on disk again.
     Close(Uri),
     /// Specs to lint as they are on disk, but those open, of which the text
@@ -262,6 +264,8 @@ pub fn lint_loop(
     // Off once shellcheck fails, not to report it on every change.
     let mut shellcheck = config.shellcheck;
     let mut warned = false;
+    // The syntax errors held back in the open documents.
+    let held: RefCell<HashMap<String, Vec<Diagnostic>>> = RefCell::default();
     // The latest findings of the linter, of shellcheck and of rpm, by URI.
     let mut tools: HashMap<String, Vec<Diagnostic>> = HashMap::new();
     // specls's own findings, then those of the linter and of shellcheck, which are slower.
@@ -312,8 +316,10 @@ pub fn lint_loop(
             }
             // Those of an open spec at once, with the latest of the tools until they end.
             if version.is_some() && (config.linter != Linter::None || shellcheck) {
+                let held = held.borrow().get(uri.as_str()).cloned().unwrap_or_default();
                 let latest = tools.get(uri.as_str()).into_iter().flatten();
-                publish(uri.clone(), version, diagnostics.iter().chain(latest).cloned().collect());
+                let found = diagnostics.iter().filter(|d| !held.contains(d)).chain(latest);
+                publish(uri.clone(), version, found.cloned().collect());
             }
             let linted = lint(uri, text, config);
             // The linter has rpm parse the spec, and reports rpm's warnings.
@@ -413,8 +419,9 @@ pub fn lint_loop(
             }
         };
         match job {
-            Job::Lint { uri, version, text } => {
+            Job::Lint { uri, version, text, held: syntax } => {
                 let key = uri.as_str().to_string();
+                held.borrow_mut().insert(key.clone(), syntax);
                 pending.insert(key.clone());
                 open.insert(key, (uri, version, text));
             }

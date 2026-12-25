@@ -78,6 +78,17 @@ pub fn syntax(doc: &Document) -> Vec<Diagnostic> {
     }
 }
 
+pub fn is_syntax(diagnostic: &Diagnostic) -> bool {
+    matches!(&diagnostic.code, Some(NumberOrString::String(code)) if code == SYNTAX)
+}
+
+/// Drop the syntax errors on the lines of an error of rpm, which tells more.
+pub fn prefer_rpm_errors(diagnostics: &mut Vec<Diagnostic>) {
+    let rpm = |d: &&Diagnostic| matches!(&d.code, Some(NumberOrString::String(code)) if code == "specfile-error");
+    let lines: Vec<u32> = diagnostics.iter().filter(rpm).map(|d| d.range.start.line).collect();
+    diagnostics.retain(|d| !is_syntax(d) || !lines.contains(&d.range.start.line));
+}
+
 fn has_error_inside(node: Node) -> bool {
     let mut cursor = node.walk();
     node.children(&mut cursor).any(|child| child.has_error())

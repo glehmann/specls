@@ -31,6 +31,7 @@ mod warnings;
 mod workspace;
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
@@ -330,6 +331,7 @@ fn main() -> Result<()> {
     let publish: Publish = Arc::new(move |uri, version, mut diagnostics, linted| {
         diagnostics
             .retain(|d| !matches!(&d.code, Some(NumberOrString::String(c)) if ignore.contains(c)));
+        checks::prefer_rpm_errors(&mut diagnostics);
         if let Ok(mut latest) = latest.lock() {
             let latest = latest.entry(uri.as_str().to_string()).or_default();
             if linted {
@@ -810,6 +812,8 @@ impl Server {
     }
 
     fn notify(&mut self, notification: Notification) -> Result<()> {
+        // The lines that the changes of a document type.
+        let mut typed: Vec<RangeInclusive<u32>> = Vec::new();
         let doc = match notification.method.as_str() {
             DidOpenTextDocument::METHOD => {
                 let params: DidOpenTextDocumentParams =
@@ -827,6 +831,10 @@ impl Server {
                     .docs
                     .get_mut(uri.as_str())
                     .ok_or_else(|| anyhow!("unknown document {}", uri.as_str()))?;
+                typed.extend(params.content_changes.iter().filter_map(|change| {
+                    let line = change.range?.start.line;
+                    Some(line..=line + change.text.matches('\n').count() as u32)
+                }));
                 doc.apply(&mut self.parser, params.text_document.version, params.content_changes)?;
                 doc
             }
@@ -861,24 +869,29 @@ impl Server {
         if sysmacros::is_macro_file(doc.uri.as_str()) {
             return Ok(());
         }
-        let job = Job::Lint { uri: doc.uri.clone(), version: doc.version, text: doc.text.clone() };
-        self.jobs.send(job)?;
         // The syntax errors at once, with the linter's latest findings, when they change: as
         // of this version, as some editors, like Helix, drop the diagnostics of another one.
-        let syntax = checks::syntax(doc);
         let latest = self.diagnostics.lock().map_err(|_| anyhow!("the lint thread panicked"))?;
-        let shown = latest.get(doc.uri.as_str()).map(|latest| &latest.diagnostics);
-        let code = |d: &Diagnostic| d.code == Some(NumberOrString::String(checks::SYNTAX.into()));
+        let shown = latest.get(doc.uri.as_str()).map_or(&[][..], |latest| &latest.diagnostics);
         let shown_syntax: Vec<&Diagnostic> =
-            shown.into_iter().flatten().filter(|d| code(d)).collect();
-        if shown_syntax != syntax.iter().collect::<Vec<_>>() {
-            let mut diagnostics: Vec<Diagnostic> =
-                shown.into_iter().flatten().filter(|d| !code(d)).cloned().collect();
-            diagnostics.extend(syntax);
-            let (uri, version) = (doc.uri.clone(), doc.version);
-            drop(latest);
-            (self.publish)(uri, Some(version), diagnostics, false);
+            shown.iter().filter(|d| checks::is_syntax(d)).collect();
+        // But the new ones of the lines being typed, which may only be unfinished.
+        let (held, syntax): (Vec<_>, Vec<_>) = checks::syntax(doc).into_iter().partition(|d| {
+            let line = d.range.start.line;
+            typed.iter().any(|lines| lines.contains(&line))
+                && !shown_syntax.iter().any(|d| d.range.start.line == line)
+        });
+        let mut diagnostics: Vec<Diagnostic> =
+            shown.iter().filter(|d| !checks::is_syntax(d)).cloned().chain(syntax).collect();
+        checks::prefer_rpm_errors(&mut diagnostics);
+        let changed =
+            !diagnostics.iter().filter(|d| checks::is_syntax(d)).eq(shown_syntax.iter().copied());
+        drop(latest);
+        let (uri, version, text) = (doc.uri.clone(), doc.version, doc.text.clone());
+        if changed {
+            (self.publish)(uri.clone(), Some(version), diagnostics, false);
         }
+        self.jobs.send(Job::Lint { uri, version, text, held })?;
         Ok(())
     }
 
