@@ -150,6 +150,33 @@ vim.api.nvim_create_autocmd('LspAttach', {
 })
 ```
 
+For **Emacs** 29 or later, install `rpm-spec-mode` with `M-x package-install`, or on Fedora with
+`sudo dnf install emacs-rpm-spec-mode`. Then add this to `init.el`, to start specls with Eglot, the LSP client of Emacs:
+
+```elisp
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs '(rpm-spec-mode . ("specls"))))
+(add-hook 'rpm-spec-mode-hook #'eglot-ensure)
+```
+
+Open a spec: the echo area tells you that Eglot is connected, and the macros show their values inline. Move to a
+finding and run `M-x eglot-code-actions` to fix it.
+
+- To run rpmlint on trusted specs, use `("specls" "--linter" "rpmlint")`.
+- To hide the inline values, run `M-x eglot-inlay-hints-mode`.
+
+If you use **lsp-mode** rather than Eglot, add this instead:
+
+```elisp
+(with-eval-after-load 'lsp-mode
+  (add-to-list 'lsp-language-id-configuration '(rpm-spec-mode . "rpmspec"))
+  (lsp-register-client
+   (make-lsp-client :new-connection (lsp-stdio-connection '("specls"))
+                    :activation-fn (lsp-activate-on "rpmspec")
+                    :server-id 'specls)))
+(add-hook 'rpm-spec-mode-hook #'lsp-deferred)
+```
+
 In **other editors**, configure the LSP client to start `specls` for `.spec` files and RPM macro files. It uses
 standard input and output.
 
