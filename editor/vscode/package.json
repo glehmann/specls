@@ -78,6 +78,9 @@
         "embeddedLanguages": {
           "meta.embedded.block.shellscript": "shellscript",
           "meta.embedded.block.lua": "lua"
+        },
+        "tokenTypes": {
+          "entity.name.function.preprocessor.rpmspec": "other"
         }
       },
       {

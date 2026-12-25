@@ -41,6 +41,18 @@
       "include": "#macro"
     }
   ],
+  "injections": {
+    "L:meta.embedded.block.shellscript": {
+      "patterns": [
+        {
+          "include": "#conditional"
+        },
+        {
+          "include": "#macro"
+        }
+      ]
+    }
+  },
   "repository": {
     "comment": {
       "match": "^\\s*#.*$",
@@ -91,7 +103,8 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "comment": "An end, as a while would make the shell grammar read each continued line as a new command.",
+      "end": "^(?=%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#conditional"
@@ -240,10 +253,18 @@
       ]
     },
     "conditional": {
-      "match": "^\\s*(%(?:if|ifarch|ifnarch|ifos|ifnos|elif|elifarch|elifos|else|endif))\\b",
+      "comment": "The line end is included, for a shell command to continue after the directive.",
+      "match": "^\\s*(%(?:if|ifarch|ifnarch|ifos|ifnos|elif|elifarch|elifos|else|endif))\\b(.*\\n?)",
       "captures": {
         "1": {
           "name": "keyword.control.conditional.rpmspec"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#macro"
+            }
+          ]
         }
       }
     },
@@ -290,7 +311,7 @@
           ]
         },
         {
-          "match": "%[?!]*[A-Za-z_]\\w*",
+          "match": "(?!^%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)%[?!]*[A-Za-z_]\\w*",
           "name": "entity.name.function.preprocessor.rpmspec"
         }
       ]

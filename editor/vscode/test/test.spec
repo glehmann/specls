@@ -9,6 +9,14 @@ A test.
 
 %build
 echo "%{name}" > out
+CFLAGS="%{optflags}" \
+%configure \
+    --with-first=%{_libdir}/first \
+    --with-second=%{_libdir}/second \
+%if 1
+    --with-third \
+%endif
+    --with-fourth
 
 %post -p <lua>
 os.remove("out")

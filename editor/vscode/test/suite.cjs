@@ -41,6 +41,19 @@ exports.run = async () => {
   assert.match(scope("Name:"), /entity\.name\.type\.rpmspec/);
   assert.match(scope("%build"), /entity\.name\.namespace\.rpmspec/);
   assert.match(scope("echo"), /meta\.embedded\.block\.shellscript.*support\.function/);
+  // the options of a continued command, with macros and a condition in them
+  for (const option of ["-with-first=", "/first", "-with-second=", "/second", "-with-third", "-with-fourth"]) {
+    assert.match(scope(option), /^source\.rpmspec .*constant\.other\.option/, option);
+  }
+  assert.match(scope("%if"), /keyword\.control\.conditional\.rpmspec/);
+  // the braces of a macro are brackets, even in what the shell grammar reads as a string
+  for (const text of ["{optflags}", "{_libdir}/first"]) {
+    const open = doc.getText().indexOf(text);
+    const editor = vscode.window.activeTextEditor;
+    editor.selection = new vscode.Selection(doc.positionAt(open), doc.positionAt(open));
+    await vscode.commands.executeCommand("editor.action.jumpToBracket");
+    assert.strictEqual(doc.offsetAt(editor.selection.active), doc.getText().indexOf("}", open), text);
+  }
   // the Lua code, until the brace of its macro, and not the one of a table
   assert.match(scope("os.remove"), /meta\.embedded\.block\.lua.*support\.function/);
   assert.match(scope("tonumber"), /meta\.embedded\.block\.lua.*support\.function/);
