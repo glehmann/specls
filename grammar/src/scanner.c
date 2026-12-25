@@ -22,7 +22,6 @@
 #include "tree_sitter/array.h"
 #include "tree_sitter/parser.h"
 
-#include <ctype.h>
 #include <string.h>
 
 /**
@@ -288,6 +287,25 @@ static const char *const FILES_KEYWORDS[] = {
 /* ========================================================================== */
 
 /**
+ * @brief Check if character is an ASCII blank, line ends included
+ *
+ * isspace() only accepts the values of an unsigned char: it reads outside its
+ * table for the other characters.
+ */
+static inline bool is_space(int32_t c)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+/**
+ * @brief Check if character is an ASCII digit, see is_space()
+ */
+static inline bool is_digit(int32_t c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/**
  * @brief Check if character is valid identifier start (letter or underscore)
  */
 static inline bool is_identifier_start(int32_t c)
@@ -317,7 +335,7 @@ static inline bool is_macro_start(int32_t c)
 {
     return c == '%' || c == '{' || c == '(' || c == '[' || c == '!' ||
            c == '?' || c == '*' || c == '#' || is_identifier_start(c) ||
-           isdigit(c);
+           is_digit(c);
 }
 
 /**
@@ -325,13 +343,13 @@ static inline bool is_macro_start(int32_t c)
  */
 static inline bool is_identifier_char(int32_t c)
 {
-    return is_identifier_start(c) || isdigit(c);
+    return is_identifier_start(c) || is_digit(c);
 }
 
 /**
  * @brief Check if character is horizontal whitespace (space or tab)
  *
- * Unlike isspace(), this excludes newlines and other vertical whitespace.
+ * Unlike is_space(), this excludes newlines and other vertical whitespace.
  * Used for same-line whitespace checks.
  */
 static inline bool is_horizontal_space(int32_t c)
@@ -526,7 +544,7 @@ static bool scan_expand_content(TSLexer *lexer)
             case '8':
             case '9':
                 /* %0-%9 - positional arg, consume as content */
-                while (isdigit(lexer->lookahead)) {
+                while (is_digit(lexer->lookahead)) {
                     advance(lexer);
                 }
                 lexer->mark_end(lexer);
@@ -888,12 +906,12 @@ static bool scan_macro(TSLexer *lexer, const bool *valid_symbols)
 
     default:
         /* Check for 0-9 (positional args) */
-        if (isdigit(c)) {
+        if (is_digit(c)) {
             if (!valid_symbols[SPECIAL_MACRO]) {
                 return false;
             }
             /* Consume all digits */
-            while (isdigit(lexer->lookahead)) {
+            while (is_digit(lexer->lookahead)) {
                 advance(lexer);
             }
             lexer->mark_end(lexer);
@@ -1462,17 +1480,6 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
     }
 
     /*
-     * Text content (like %description) spans lines, so the grammar cannot
-     * tell a %define line from text. Remember whether the scan starts at a
-     * line start, before whitespace skipping moves the lexer. get_column
-     * reads the line again from its start, so the scanner calls it only
-     * where such a line can start: elsewhere, a long line would take a
-     * quadratic time.
-     */
-    bool text_define_line_start = valid_symbols[TEXT_MACRO_DEFINITION_START] &&
-                                  lexer->get_column(lexer) == 0;
-
-    /*
      * 0. Handle newlines for line-sensitive contexts
      *
      * When the grammar expects a newline (valid_symbols[NEWLINE] is true),
@@ -1485,7 +1492,8 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
      * IMPORTANT: Don't skip whitespace when content tokens (EXPAND_CODE,
      * SCRIPT_CODE) are valid - they need to capture whitespace as content.
      */
-    /* The blanks skipped since the last line end */
+    /* Whether the scan skipped a line end, and the blanks skipped since */
+    bool line_end_skipped = false;
     uint32_t blanks = 0;
     bool skipped_whitespace = false;
 
@@ -1517,7 +1525,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
          */
         bool emit_newline = valid_symbols[NEWLINE] || in_macro;
 
-        while (isspace(lexer->lookahead)) {
+        while (is_space(lexer->lookahead)) {
             if (lexer->lookahead == '\n') {
                 if (emit_newline) {
                     /* Emit newline token */
@@ -1542,9 +1550,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
             }
             bool line_end =
                 lexer->lookahead == '\n' || lexer->lookahead == '\r';
-            if (line_end) {
-                text_define_line_start = true;
-            }
+            line_end_skipped |= line_end;
             lexer->advance(lexer, true); /* skip */
             blanks = line_end ? 0 : blanks + 1;
             skipped_whitespace = true;
@@ -1580,7 +1586,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
      * error recovery, where every token is valid.
      */
     bool text_define_valid =
-        valid_symbols[TEXT_MACRO_DEFINITION_START] && text_define_line_start &&
+        valid_symbols[TEXT_MACRO_DEFINITION_START] &&
         !(valid_symbols[EXPAND_CODE] && valid_symbols[SCRIPT_CODE]);
 
     if (conditionals_valid || parametric_valid || sections_valid ||
@@ -1604,13 +1610,6 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
         if (lexer->lookahead == '%') {
             lexer->mark_end(lexer);
 
-            /*
-             * rpm reads a conditional only at the start of a line, after
-             * blanks. Elsewhere, %if is text, like an unknown macro.
-             */
-            bool line_start =
-                conditionals_valid && lexer->get_column(lexer) == blanks;
-
             char keyword[64];
             size_t keyword_len = 0;
 
@@ -1618,18 +1617,39 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                                                keyword,
                                                sizeof(keyword),
                                                &keyword_len)) {
-                /* Macro definition line inside text: zero-width marker */
-                if (text_define_valid &&
+                bool text_define =
+                    text_define_valid &&
                     (strequal("define", keyword, keyword_len) ||
                      strequal("global", keyword, keyword_len) ||
                      strequal("undefine", keyword, keyword_len)) &&
-                    is_horizontal_space(lexer->lookahead)) {
+                    is_horizontal_space(lexer->lookahead);
+                bool conditional =
+                    conditionals_valid && is_cond_keyword(keyword, keyword_len);
+
+                /*
+                 * rpm reads a conditional only at the start of a line, after
+                 * blanks. Elsewhere, %if is text, like an unknown macro. The
+                 * same goes for a macro definition inside text.
+                 *
+                 * After a call to get_column, tree-sitter parses the token
+                 * again when an edit moves it on its line. The scanner thus
+                 * calls it only for these keywords, and only when it skipped
+                 * no line end. The lexer is after the keyword here, so the
+                 * column includes the % and the keyword.
+                 */
+                bool line_start =
+                    (text_define || conditional) &&
+                    (line_end_skipped ||
+                     lexer->get_column(lexer) == blanks + 1 + keyword_len);
+
+                /* Macro definition line inside text: zero-width marker */
+                if (text_define && line_start) {
                     lexer->result_symbol = TEXT_MACRO_DEFINITION_START;
                     return true;
                 }
 
                 /* Try conditional (highest priority among keywords) */
-                if (line_start && is_cond_keyword(keyword, keyword_len)) {
+                if (conditional && line_start) {
                     if (try_scan_conditional(scanner,
                                              lexer,
                                              valid_symbols,

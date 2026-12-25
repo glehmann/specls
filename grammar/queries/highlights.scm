@@ -131,6 +131,9 @@
 ; Scriptlet augment options (-a, -p for append/prepend)
 (scriptlet_augment_option) @variable.parameter
 
+; Expansion options of the runtime scriptlets (-e, -q)
+(scriptlet_expansion_option) @variable.parameter
+
 ; Trigger scriptlets
 [
   "%triggerprein"
@@ -200,6 +203,30 @@
 
 ; %config options: noreplace, missingok
 (config_option) @variable.parameter
+
+; The %verify of the files lists the attributes to check. Its pattern
+; comes after the one of the %verify scriptlet, so that it wins.
+(verify
+  "%verify" @keyword.type)
+
+(verify
+  [
+    "caps"
+    "filedigest"
+    "group"
+    "link"
+    "maj"
+    "md5"
+    "min"
+    "mode"
+    "mtime"
+    "not"
+    "owner"
+    "rdev"
+    "size"
+    "symlink"
+    "user"
+  ] @variable.parameter)
 
 ; =============================================================================
 ; CHANGELOG

@@ -323,6 +323,24 @@ Summary: x
     }
 
     #[test]
+    fn an_empty_tag_ends_at_its_line() {
+        let p = Packages::of(&doc("\
+Name: foo
+Requires(postun):\x20
+Requires: a = 1
+Provides:
+Requires: b
+"));
+        assert_eq!(p.built.len(), 1);
+        let required: Vec<(u32, &str, &str)> = p
+            .required
+            .iter()
+            .map(|r| (r.range.start.line, r.name.as_str(), r.version.as_str()))
+            .collect();
+        assert_eq!(required, [(2, "a", "= 1"), (4, "b", "")]);
+    }
+
+    #[test]
     fn versions_are_those_specls_is_sure_of() {
         let versions = |text: &str| -> (Vec<String>, Vec<String>) {
             let p = Packages::of(&doc(text));
