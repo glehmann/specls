@@ -33,7 +33,7 @@ enum Macro {
 
 /// The diagnostics of the inactive branches of `doc`, with `rpm`, the macros rpm defines.
 pub fn inactive(doc: &Document, rpm: &HashMap<String, Option<String>>) -> Vec<Diagnostic> {
-    if defines_dynamically(&doc.text) {
+    if defines_dynamically(doc) {
         return Vec::new();
     }
     let mut walk = Walk { doc, rpm, macros: HashMap::new(), found: Vec::new() };
@@ -353,7 +353,7 @@ fn is_name_char(c: char) -> bool {
 }
 
 /// The index of the brace closing `text`, after its opening one.
-fn closing(text: &str) -> Option<usize> {
+pub fn closing(text: &str) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in text.char_indices() {
         match c {

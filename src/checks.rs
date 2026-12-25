@@ -437,12 +437,34 @@ const RPMBUILD_MACROS: &[&str] = &[
     "specpartsdir",
 ];
 
-/// Whether the spec `text` defines macros in ways specls does not follow:
-/// other files, and `%{expand:}` or Lua code. `macros.` is Lua only in a spec
-/// with Lua code: elsewhere, it is a file, like `%{_rpmmacrodir}/macros.foo`.
-pub fn defines_dynamically(text: &str) -> bool {
-    let lua = text.contains("%{lua") && ["rpm.define", "macros."].iter().any(|t| text.contains(t));
-    lua || ["%include", "%load", "%{load:", "%%define", "%%global"].iter().any(|t| text.contains(t))
+/// Whether the spec defines macros in ways specls does not follow: other
+/// files, and `%{expand:}` or Lua code. The changelog can mention them, and
+/// so can the comments, where rpm expands the macros, but not `%%define`.
+pub fn defines_dynamically(doc: &Document) -> bool {
+    let mut code = String::new();
+    let mut from = 0;
+    let mut stack = vec![doc.tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if ["comment", "changelog"].contains(&node.kind()) {
+            code.push_str(&doc.text[from..node.start_byte()]);
+            if node.kind() == "comment" {
+                code.push_str(&doc.node_text(node).replace("%%", ""));
+            }
+            from = node.end_byte();
+            continue;
+        }
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    code.push_str(&doc.text[from..]);
+    // `macros.` is Lua only in Lua code: elsewhere, it is a file, like
+    // `%{_rpmmacrodir}/macros.foo`.
+    let lua = code.split("%{lua").skip(1).any(|rest| {
+        let lua = &rest[..conditions::closing(rest).unwrap_or(rest.len())];
+        ["rpm.define", "macros."].iter().any(|t| lua.contains(t))
+    });
+    lua || ["%include", "%load", "%{load:", "%%define", "%%global"].iter().any(|t| code.contains(t))
 }
 
 /// The macros the spec uses that neither it, nor rpm, `known`, nor its tags
@@ -452,7 +474,7 @@ pub fn defines_dynamically(text: &str) -> bool {
 /// `%{expand:}` and `%{lua:}`, in the changelog, and the short names without
 /// braces, which may be formats rpm leaves alone, like `date +%Y%m%d`.
 fn undefined_macros(doc: &Document, known: &HashMap<String, Option<String>>) -> Vec<Diagnostic> {
-    if defines_dynamically(&doc.text) {
+    if defines_dynamically(doc) {
         return Vec::new();
     }
     let occurrences = macros::occurrences(doc);
@@ -478,7 +500,7 @@ pub const UNUSED_MACRO: &str = "unused-macro";
 /// like `%global debug_package %{nil}`, or which may read them. The names
 /// that start with `_` are rpm's settings, which its code reads too.
 fn unused_macros(doc: &Document, rpm: &crate::sysmacros::Rpm) -> Vec<Diagnostic> {
-    if defines_dynamically(&doc.text) {
+    if defines_dynamically(doc) {
         return Vec::new();
     }
     let occurrences = macros::occurrences(doc);
@@ -759,7 +781,7 @@ date +%Y%m%d %SOURCE0 %{_bindir} %make_buidl %{with_tests}
             ]
         );
         // Nothing when the spec defines macros in ways specls does not follow.
-        assert!(found(&format!("{text}%{{lua: rpm.define('epoch 1')}}\n")).is_empty());
+        assert!(found(&format!("%{{lua: rpm.define('epoch 1')}}\n{text}")).is_empty());
     }
 
     #[test]
@@ -907,6 +929,31 @@ Summary: d
                 (21, "no-description-tag %description -n d is empty".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn macros_defined_dynamically() {
+        let dynamic = |text: &str| defines_dynamically(&crate::document::tests::doc(text));
+        assert!(dynamic("Name: foo\n%{load:macros.foo}\n"));
+        assert!(dynamic("Name: foo\n%{expand:%%global a 1}\n"));
+        assert!(dynamic("Name: foo\n%{lua: if true then rpm.define(\"a 1\") end}\n"));
+        assert!(dynamic("Name: foo\n%{lua:\nlocal t = {}\nmacros.a = 1}\n"));
+        // rpm expands the macros of the comments.
+        assert!(dynamic("Name: foo\n# %{load:macros.foo}\n"));
+        assert!(!dynamic(
+            "\
+Name: foo
+#%%global a 1
+Source1: macros.foo
+%define b %{lua: print(1)}
+%build
+# Not %%define
+cp %{SOURCE1} macros.foo
+%changelog
+* Mon Jan 01 2024 A <a@b.c> - 1-1
+- Use %%global instead of %%define, and rpm.define.
+"
+        ));
     }
 
     #[test]
