@@ -1,0 +1,76 @@
+name: containers
+
+# Not on push: the containers download the release of the version of specls, which doesn't exist
+# yet when a release is pushed.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '50 7 * * *'
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  # specls in a container, from each system: podman and docker run it in a virtual machine on
+  # macOS and Windows.
+  container:
+    name: container (${{ matrix.build }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: linux
+            os: ubuntu-24.04
+          - build: windows
+            os: windows-2025
+          # The machines for arm64 can't run a virtual machine. On this one, the image takes
+          # about 20 minutes to build.
+          - build: macos
+            os: macos-15-intel
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - run: cargo build
+    # podman, in WSL
+    - if: matrix.build == 'windows'
+      run: |
+        gh release download -R containers/podman -p 'podman-remote-release-windows_amd64.zip'
+        7z x -opodman podman-remote-release-windows_amd64.zip > /dev/null
+        export PATH="$PWD/$(dirname "$(find podman -name podman.exe)"):$PATH"
+        cygpath -w "$(dirname "$(command -v podman)")" >> $GITHUB_PATH
+        podman machine init
+        podman machine start
+        podman version
+      env:
+        GH_TOKEN: ${{ github.token }}
+    # docker, with Colima. Homebrew has no binaries for Intel, and takes 20 minutes to build them.
+    - if: matrix.build == 'macos'
+      run: |
+        mkdir -p tools/bin
+        gh release download -R abiosoft/colima -p colima-Darwin-x86_64 -O tools/bin/colima
+        gh release download -R lima-vm/lima -p 'lima-[0-9]*-Darwin-x86_64.tar.gz' -O lima.tar.gz
+        tar xzf lima.tar.gz -C tools
+        curl -sSfL https://download.docker.com/mac/static/stable/x86_64/docker-$DOCKER.tgz \
+          | tar xz -C tools/bin --strip-components=1 docker/docker
+        chmod +x tools/bin/*
+        export PATH="$PWD/tools/bin:$PATH"
+        echo "$PWD/tools/bin" >> $GITHUB_PATH
+        colima start --vm-type vz --cpu 4 --memory 8
+        docker version
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DOCKER: 29.10.2
+    - run: |
+        python=$(command -v python3 || command -v python)
+        "$python" tests/container.py target/debug/specls${{ matrix.build == 'windows' && '.exe' || '' }}
+      env:
+        PYTHONUTF8: 1

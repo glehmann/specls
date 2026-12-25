@@ -35,6 +35,17 @@ tests/distros.py leap mageia
 
 The CI runs it on every push, and every day, as the distributions change too.
 
+`tests/container.py` checks `--container` from the system it runs on: the workspace that the container sees, the macro
+files that the editor opens, and the files that specls writes. It uses your podman or docker, and keeps the image there.
+Unless your specls is static, the container runs the released one of the same version:
+
+```sh
+cargo build
+tests/container.py target/debug/specls
+```
+
+The CI runs it every day on Linux, macOS and Windows.
+
 ## Packages
 
 `dist/specls.spec` builds the RPM package of Fedora and openSUSE, without network. It takes the sources of a release
