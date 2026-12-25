@@ -16,6 +16,8 @@ shellcheck, which are slower. Until they end, their previous findings stay.
 - specls lints the specs again when the editor reports a change of a spec, of an rpmlintrc file or of the
   configuration. This includes changes made outside the editor, like a `git checkout`, when the editor watches the
   files, like Helix does.
+- When a package of the workspace is renamed, or its version changes, specls checks the specs that require it again,
+  the closed ones too.
 - When the packages that a spec builds change, specls checks the other open specs again, as they may require them.
 
 ## The linters

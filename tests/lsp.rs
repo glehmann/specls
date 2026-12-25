@@ -302,3 +302,34 @@ fn a_typo_in_the_name_of_a_package_or_a_macro_is_fixed() {
     assert!(macros.contains(&"Change libnmae to libname".to_string()), "{macros:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_closed_spec_is_checked_again_when_a_package_it_needs_is_renamed() {
+    let dir = directory("renamed");
+    std::fs::write(dir.join("packages"), "gcc\t1-1\tg\t\n").unwrap();
+    let foo = "Name: foo\nVersion: 1\n%package libs\nSummary: l\n";
+    std::fs::write(dir.join("foo.spec"), foo).unwrap();
+    std::fs::write(dir.join("bar.spec"), "Name: bar\nRequires: foo-libs\n").unwrap();
+    std::fs::write(dir.join("baz.spec"), "Name: baz\nRequires: gcc, foo = 1\n").unwrap();
+    let packages = dir.join("packages");
+    let mut server = Server::start_in(
+        json!(uri(&dir)),
+        &["--linter", "none", "--no-shellcheck", "--packages", packages.to_str().unwrap()],
+    );
+    let (foo_uri, bar, baz) =
+        (uri(&dir.join("foo.spec")), uri(&dir.join("bar.spec")), uri(&dir.join("baz.spec")));
+    let found = |server: &mut Server, spec: &str, code: &str| {
+        server.wait(|m| {
+            let diagnostics = m["params"]["diagnostics"].as_array();
+            m["params"]["uri"] == *spec
+                && diagnostics.is_some_and(|d| with_code(d, code).len() == 1)
+        })
+    };
+    server.open(&foo_uri, foo);
+    server.diagnostics(&foo_uri, 1);
+    server.insert(&foo_uri, 2, 2, "2");
+    found(&mut server, &bar, "package-not-found");
+    server.insert(&foo_uri, 3, 1, "2");
+    found(&mut server, &baz, "version-not-available");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

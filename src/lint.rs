@@ -150,6 +150,14 @@ fn built(doc: &Document) -> Names {
     crate::packages::Packages::of(doc).built.into_iter().map(|b| (b.name, b.version)).collect()
 }
 
+/// What a spec on disk builds, and requires, as of its modification time.
+#[derive(Default)]
+struct OnDisk {
+    modified: Option<SystemTime>,
+    built: Names,
+    required: Names,
+}
+
 /// Work for the lint thread.
 pub enum Job {
     /// The text of an open document, linted once it stops changing, and its
@@ -170,26 +178,47 @@ pub struct Dependencies {
     repos: Arc<Mutex<crate::repos::Repos>>,
     /// The specs of the workspace.
     specs: BTreeSet<PathBuf>,
-    /// The packages each spec on disk builds, as of its modification time.
-    built: HashMap<PathBuf, (Option<SystemTime>, Names)>,
+    on_disk: HashMap<PathBuf, OnDisk>,
     /// The packages each spec checked builds, by URI, as of its last check.
     provided: HashMap<String, Names>,
 }
 
 impl Dependencies {
     pub fn new(repos: Arc<Mutex<crate::repos::Repos>>) -> Self {
-        Self { repos, specs: BTreeSet::new(), built: HashMap::new(), provided: HashMap::new() }
+        Self { repos, specs: BTreeSet::new(), on_disk: HashMap::new(), provided: HashMap::new() }
     }
 
-    /// Whether the packages `doc` builds changed since its last check, for
-    /// the other specs to be checked again. Those of a spec checked for the
+    /// The packages `doc` builds that changed since its last check, for the
+    /// other specs to be checked again. Those of a spec checked for the
     /// first time change when it is `new`: opened, as it may not be on disk,
     /// or created since startup. The others are those of the workspace,
     /// which the specs checked before them already saw on disk.
-    fn provides(&mut self, doc: &Document, new: bool) -> bool {
+    fn provides(&mut self, doc: &Document, new: bool) -> Names {
         let names = built(doc);
         let before = self.provided.insert(doc.uri.as_str().to_string(), names.clone());
-        before.as_ref() != Some(&names) && (before.is_some() || new)
+        if before.is_none() && !new {
+            return Names::new();
+        }
+        let before = before.unwrap_or_default();
+        let gone = before.iter().filter(|b| !names.contains(b)).cloned();
+        gone.chain(names.iter().filter(|n| !before.contains(n)).cloned()).collect()
+    }
+
+    /// The specs on disk that require one of the packages `changed`: of any
+    /// version, only when the package came or went.
+    fn dependents(&self, changed: &Names) -> Vec<PathBuf> {
+        let mut times: HashMap<&str, usize> = HashMap::new();
+        for (name, _) in changed {
+            *times.entry(name).or_default() += 1;
+        }
+        // Twice, with the version before and the one after.
+        let affects = |(name, version): &(String, String)| {
+            times.get(name.as_str()).is_some_and(|&n| n == 1 || !version.is_empty())
+        };
+        let requires = |path: &&PathBuf| {
+            self.on_disk.get(*path).is_some_and(|spec| spec.required.iter().any(affects))
+        };
+        self.specs.iter().filter(requires).cloned().collect()
     }
 
     /// The diagnostics of the dependencies of `doc` no package provides, or
@@ -211,13 +240,19 @@ impl Dependencies {
         }
         for path in self.specs.iter().filter(|p| !open_paths.contains(*p)) {
             let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-            if self.built.get(path).is_none_or(|(at, _)| *at != modified) {
+            if self.on_disk.get(path).is_none_or(|spec| spec.modified != modified) {
                 let doc = std::fs::read_to_string(path).ok().and_then(|text| {
                     Document::new(parser, crate::links::file_uri(path)?, 0, text).ok()
                 });
-                self.built.insert(path.clone(), (modified, doc.iter().flat_map(names).collect()));
+                let spec = doc.map(|doc| crate::packages::Packages::of(&doc)).map(|p| OnDisk {
+                    modified,
+                    built: p.built.into_iter().map(|b| (b.name, b.version)).collect(),
+                    required: p.required.into_iter().map(|r| (r.name, r.version)).collect(),
+                });
+                let spec = spec.unwrap_or(OnDisk { modified, ..Default::default() });
+                self.on_disk.insert(path.clone(), spec);
             }
-            built.extend(self.built[path].1.iter().cloned());
+            built.extend(self.on_disk[path].built.iter().cloned());
         }
         let mut versions: HashMap<String, Vec<String>> = HashMap::new();
         for (name, version) in built {
@@ -234,6 +269,22 @@ impl Dependencies {
             crate::checks::macros_of_packages(doc, diagnostics, repos.available());
         }
     }
+}
+
+/// Add to `files` the specs on disk to check again, as they require one of the
+/// packages `changed`, but those open.
+fn requeue(
+    files: &mut VecDeque<PathBuf>,
+    dependencies: Option<&Dependencies>,
+    open: &HashMap<String, (Uri, i32, String)>,
+    changed: &Names,
+) {
+    let paths = dependencies.map(|d| d.dependents(changed)).unwrap_or_default();
+    let open: HashSet<PathBuf> =
+        open.values().filter_map(|(uri, ..)| crate::links::uri_path(uri)).collect();
+    let paths: Vec<PathBuf> =
+        paths.into_iter().filter(|p| !open.contains(p) && !files.contains(p)).collect();
+    files.extend(paths);
 }
 
 /// Lint the latest text of each changed document once no change has come in
@@ -278,7 +329,7 @@ pub fn lint_loop(
         // A bug of a check, on one spec, leaves the others checked.
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut diagnostics = Vec::new();
-            let mut changed = false;
+            let mut changed = Names::new();
             let mut inactive: Vec<Range> = Vec::new();
             let rpm = rpm.get_or_insert_with(|| {
                 crate::sysmacros::Rpm::load()
@@ -357,12 +408,12 @@ pub fn lint_loop(
             }
             Err(_) => {
                 eprintln!("specls: checking {} failed: see the panic above", uri.as_str());
-                false
+                Names::new()
             }
         }
     };
     // The open specs but `checked`, to check again when the packages of a spec change, which
-    // they may require.
+    // they may require. Those on disk come after, when they require them.
     let others = |open: &HashMap<String, (Uri, i32, String)>, checked: &[String]| -> Vec<String> {
         open.keys().filter(|key| !checked.contains(key)).cloned().collect()
     };
@@ -372,12 +423,20 @@ pub fn lint_loop(
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => {
                     let checked: Vec<String> = pending.drain().collect();
-                    let mut changed = false;
+                    let mut changed = Names::new();
                     for (uri, version, text) in checked.iter().filter_map(|key| open.get(key)) {
-                        changed |= run(&open, &mut dependencies, uri, Some(*version), text, true);
+                        changed.extend(run(
+                            &open,
+                            &mut dependencies,
+                            uri,
+                            Some(*version),
+                            text,
+                            true,
+                        ));
                     }
-                    if changed {
+                    if !changed.is_empty() {
                         pending.extend(others(&open, &checked));
+                        requeue(&mut files, dependencies.as_ref(), &open, &changed);
                     }
                     continue;
                 }
@@ -401,12 +460,14 @@ pub fn lint_loop(
                                 publish(uri, None, Vec::new());
                                 dependencies
                                     .as_mut()
-                                    .is_some_and(|d| d.provided.remove(&key).is_some())
+                                    .and_then(|d| d.provided.remove(&key))
+                                    .unwrap_or_default()
                             }
                         }
                     };
-                    if changed {
+                    if !changed.is_empty() {
                         pending.extend(others(&open, &[key]));
+                        requeue(&mut files, dependencies.as_ref(), &open, &changed);
                     }
                     continue;
                 }
