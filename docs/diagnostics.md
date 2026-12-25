@@ -72,6 +72,7 @@ specls adds checks of its own, on what the linters don't see:
 | `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
 | `patch-not-applied` | A numbered patch that no `%patch`, `%{PATCHn}` or `%{P:n}` applies, unless `%autosetup` or `%autopatch` applies them all. |
+| `duplicate-number` | A `Patch` or a `Source` whose number another one already has, like a second `Patch42`. rpm rejects the spec, but doesn't tell the line. It is an error. |
 | `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
 | `unused-macro` | A `%global` or `%define` that nothing uses. specls fades it, and a code action removes it. |
 | `duplicate-dependency` | A dependency that a tag of the same kind already gives, with the same version, which rpm merges silently. The `BuildRequires` of the subpackages are those of the whole build. |
@@ -83,6 +84,7 @@ specls adds checks of its own, on what the linters don't see:
 ### What the checks skip
 
 The patch checks skip what they can't be sure of, like sources whose macros are not simple.
+`duplicate-number` skips the branches of a conditional that exclude each other, or that the build skips.
 
 `undefined-macro` skips the uses it can't be sure of:
 

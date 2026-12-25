@@ -19,6 +19,7 @@ use crate::{conditions, links, macros};
 pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<Diagnostic> {
     let mut found = syntax(doc);
     found.extend(patches(doc));
+    found.extend(duplicate_numbers(doc));
     found.extend(crate::duplicates::diagnostics(doc, rpm.unwrap_or(&Default::default())));
     if let Some(rpm) = rpm {
         let known = &rpm.macros;
@@ -29,7 +30,15 @@ pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<D
             found.extend(unused_macros(doc, rpm));
         }
         found.extend(undefined);
-        found.extend(conditions::inactive(doc, known));
+        let inactive = conditions::inactive(doc, known);
+        // rpm doesn't read the numbers of the branches the build skips.
+        found.retain(|d| {
+            d.code != Some(NumberOrString::String(DUPLICATE_NUMBER.into()))
+                || !inactive
+                    .iter()
+                    .any(|i| i.range.start <= d.range.start && d.range.end <= i.range.end)
+        });
+        found.extend(inactive);
     }
     found
 }
@@ -96,14 +105,15 @@ fn has_error_inside(node: Node) -> bool {
 
 /// A `Source` or `Patch` tag: its number, its value expanded, if its macros
 /// are simple, and its line.
-pub struct Tag {
+pub struct Tag<'a> {
+    pub node: Node<'a>,
     pub patch: bool,
     pub number: Option<u32>,
     pub value: Option<String>,
     pub range: Range,
 }
 
-pub fn tags(doc: &Document) -> Vec<Tag> {
+pub fn tags(doc: &Document) -> Vec<Tag<'_>> {
     let values = links::macro_values(doc);
     let mut tags = Vec::new();
     // Patch: and Source: without a number take the next one.
@@ -128,12 +138,12 @@ pub fn tags(doc: &Document) -> Vec<Tag> {
     }
 }
 
-fn tag(
+fn tag<'a>(
     doc: &Document,
-    node: Node,
+    node: Node<'a>,
     values: &HashMap<String, String>,
     next: &mut HashMap<bool, u32>,
-) -> Option<Tag> {
+) -> Option<Tag<'a>> {
     let name = doc.node_text(node.named_child(0)?).trim_end_matches(':').to_lowercase();
     let (patch, digits) = match (name.strip_prefix("patch"), name.strip_prefix("source")) {
         (Some(digits), _) => (true, digits),
@@ -149,7 +159,38 @@ fn tag(
     let value = links::expand(doc.node_text(value).trim(), values, 0);
     let line = node.start_position().row;
     let range = doc.range(node.start_byte()..node.start_byte() + doc.line(line).len());
-    Some(Tag { patch, number: Some(number), value, range })
+    Some(Tag { node, patch, number: Some(number), value, range })
+}
+
+pub const DUPLICATE_NUMBER: &str = "duplicate-number";
+
+/// The sources and the patches whose number another one always has, which rpm
+/// rejects without telling their line.
+fn duplicate_numbers(doc: &Document) -> Vec<Diagnostic> {
+    let tags = tags(doc);
+    let always_with = |first: &Tag, other: &Tag| {
+        first.patch == other.patch && crate::duplicates::always_with(first.node, other.node)
+    };
+    // The number of a tag without one depends on the tags before it, which
+    // may be in a conditional.
+    let sure = |i: usize| {
+        let name = tags[i].node.named_child(0).map_or("", |n| doc.node_text(n));
+        name.contains(|c: char| c.is_ascii_digit())
+            || tags[..i].iter().all(|t| t.patch != tags[i].patch || always_with(t, &tags[i]))
+    };
+    let duplicate = |(i, tag): (usize, &Tag)| {
+        let number = tag.number?;
+        let (_, first) = tags[..i].iter().enumerate().find(|(j, first)| {
+            first.number == tag.number && always_with(first, tag) && sure(*j) && sure(i)
+        })?;
+        let kind = if tag.patch { "Patch" } else { "Source" };
+        let details = format!("{kind}{number} (line {})", first.range.start.line + 1);
+        Some(Diagnostic {
+            severity: Some(DiagnosticSeverity::ERROR),
+            ..warning(tag.range, DUPLICATE_NUMBER, &details)
+        })
+    };
+    tags.iter().enumerate().filter_map(duplicate).collect()
 }
 
 fn patches(doc: &Document) -> Vec<Diagnostic> {
@@ -692,6 +733,53 @@ Name: %{srcname}
         assert_eq!(applied_by("%patch -P3 -P4"), [3, 4]);
         assert_eq!(applied_by("%patch 5 6 -p1"), [5, 6]);
         assert_eq!(applied_by("%patch -p1"), [0]);
+    }
+
+    #[test]
+    fn numbers_are_used_once() {
+        let found = |text: &str| -> Vec<(u32, String)> {
+            let rpm = crate::sysmacros::Rpm::default();
+            diagnostics(&crate::document::tests::doc(text), Some(&rpm))
+                .into_iter()
+                .filter(|d| d.code == Some(NumberOrString::String(DUPLICATE_NUMBER.into())))
+                .inspect(|d| assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR)))
+                .map(|d| (d.range.start.line, d.message))
+                .collect()
+        };
+        assert_eq!(
+            found(
+                "\
+Patch42: a
+Patch042: b
+Source42: c
+Source: d
+Source43: e
+"
+            ),
+            [
+                (1, "duplicate-number Patch42 (line 1)".to_string()),
+                (4, "duplicate-number Source43 (line 4)".to_string()),
+            ]
+        );
+        // Only one of them is read, or the number of Patch: is not known.
+        assert_eq!(
+            found(
+                "\
+Patch1: a
+%if 0
+Patch1: b
+%endif
+%if %{x}
+Patch2: c
+%else
+Patch2: d
+%endif
+Patch: e
+Patch3: f
+"
+            ),
+            []
+        );
     }
 
     #[test]
