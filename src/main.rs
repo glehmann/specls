@@ -602,6 +602,16 @@ impl Server {
         })
     }
 
+    /// Whether the macro `name` takes arguments, as its definition has options, like `%name()`.
+    fn is_parametric(&mut self, uri: &Uri, name: &str) -> Result<bool> {
+        let mut texts = macros::definition_texts(self.doc(uri)?, name);
+        if texts.is_empty() {
+            let system = self.system_macros()?.definition_texts(name);
+            texts.extend(system.into_iter().map(|(_, text)| text));
+        }
+        Ok(texts.iter().any(|text| text.contains(&format!("{name}("))))
+    }
+
     /// Hover: the explanation of the diagnostics on the line, the patches the
     /// line names, then the manual for the keyword, the definition of the
     /// macro, or the package of the dependency, under the cursor.
@@ -631,7 +641,11 @@ impl Server {
             }
         }
 
-        if let Some((text, line)) = expand::target(self.doc(uri)?, position) {
+        let parametric = match macros::name_at(self.doc(uri)?, position) {
+            Some(name) if self.expand => self.is_parametric(uri, &name)?,
+            _ => false,
+        };
+        if let Some((text, line)) = expand::target(self.doc(uri)?, position, parametric) {
             parts.extend(self.rpm_value(uri, position, &text, line));
         }
         let doc = self.doc(uri)?;
