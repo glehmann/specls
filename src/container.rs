@@ -46,7 +46,7 @@ case $(uname -m) in \
 esac; \
 shellcheck -f json1 -s sh /dev/null >/dev/null 2>&1 || { test -n \"$s\" \
   && u=https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.$(uname -m).tar.gz \
-  && { curl -sSfL -o /tmp/shellcheck.tar.gz $u || wget -q -O /tmp/shellcheck.tar.gz $u; } \
+  && { curl -sSfL --retry 3 -o /tmp/shellcheck.tar.gz $u || wget -q -O /tmp/shellcheck.tar.gz $u; } \
   && echo \"$s  /tmp/shellcheck.tar.gz\" | sha256sum -c - \
   && tar -xzf /tmp/shellcheck.tar.gz -C /usr/local/bin --strip-components=1 shellcheck-v$v/shellcheck; \
   rm -f /tmp/shellcheck.tar.gz; }";
@@ -83,7 +83,7 @@ fn manual() -> String {
 grep -qs '^#' {paths} || {{ mkdir -p {MANUAL_DIR}; v=$(rpm --version); v=${{v##* }}; \
   case $v in 4.?|4.?.*|4.1[0-8]*) set {FIRST_MANUAL};; *) set $v {LAST_MANUAL};; esac; \
   for v; do f={MANUAL_DIR}/spec-$v.md; u={MANUAL_URL}$v-release/docs/manual/spec.md; \
-    {{ curl -sSfL -o $f $u || wget -q -O $f $u; }} && grep -q '^#' $f && break; rm -f $f; done; true; }}",
+    {{ curl -sSfL --retry 3 -o $f $u || wget -q -O $f $u; }} && grep -q '^#' $f && break; rm -f $f; done; true; }}",
         paths = MANUAL_PATHS.join(" "),
     )
 }
@@ -99,7 +99,7 @@ u=https://github.com/glehmann/specls/releases/download/",
     "-$(uname -m)-unknown-linux-musl.tar.gz; \
 for p in tar gzip; do command -v $p >/dev/null || dnf -y install $p || yum -y install $p \
   || zypper -n install $p; done; \
-{ curl -sSfL -o /tmp/specls.tar.gz $u || wget -q -O /tmp/specls.tar.gz $u; } \
+{ curl -sSfL --retry 3 -o /tmp/specls.tar.gz $u || wget -q -O /tmp/specls.tar.gz $u; } \
   && tar -xzf /tmp/specls.tar.gz -C /usr/local/bin specls && rm /tmp/specls.tar.gz"
 );
 
