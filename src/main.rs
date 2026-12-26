@@ -5,6 +5,7 @@
 //! syntax tree.
 
 mod actions;
+mod check;
 mod checks;
 mod completion;
 mod conditions;
@@ -38,6 +39,7 @@ mod workspace;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
@@ -84,7 +86,14 @@ unsafe extern "C" {
 /// The rpmspec grammar, built from `grammar/`.
 const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) };
 
-const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
+const USAGE: &str = "usage: specls [OPTIONS]
+       specls check [--strict] [OPTIONS] [PATH]...
+
+specls serves an editor. specls check prints the findings of the specs PATH,
+and of those in the directories PATH, by default the current one. It exits
+with 1 when it finds an error, and with 2 when it can't check the specs.
+
+options:      [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab|none] [--rpmlint-config PATH]
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
               [--no-shellcheck] [--no-checks] [--ignore CODE]...
@@ -141,6 +150,7 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      the packages of macros and the cache of its
                      repositories, at the first run, which a run in a
                      terminal does alone
+  --strict           have specls check exit with 1 for a warning too
   --version          print the version of specls and exit";
 
 /// What a spec holds, for the requests on the whole workspace.
@@ -272,10 +282,27 @@ fn missing_tools(options: &mut Options) -> Option<String> {
     })
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    run().unwrap_or_else(|e| {
+        eprintln!("specls: {e:#}");
+        ExitCode::from(2)
+    })
+}
+
+/// Drop the findings of the codes `ignore`, and those that an error of rpm repeats.
+fn filter(diagnostics: &mut Vec<Diagnostic>, ignore: &[String]) {
+    diagnostics
+        .retain(|d| !matches!(&d.code, Some(NumberOrString::String(c)) if ignore.contains(c)));
+    checks::prefer_rpm_errors(diagnostics);
+}
+
+fn run() -> Result<ExitCode> {
     let mut options = Options::default();
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let mut args = argv.iter();
+    let mut args = argv.iter().peekable();
+    // The specs and the directories to check, instead of serving an editor.
+    let mut check = args.next_if(|arg| *arg == "check").map(|_| Vec::new());
+    let mut strict = false;
     let mut linter = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().map(PathBuf::from).ok_or_else(|| anyhow!(USAGE));
@@ -286,8 +313,9 @@ fn main() -> Result<()> {
             "--no-bump" => options.no_bump = true,
             "--version" => {
                 println!("specls {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
+            "--strict" if check.is_some() => strict = true,
             "--linter" => {
                 linter = Some(match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,
@@ -311,6 +339,9 @@ fn main() -> Result<()> {
             "--container" => options.container = Some(value()?.to_string_lossy().into_owned()),
             // Passed by some clients for the stdio transport, the only one.
             "--stdio" => {}
+            path if check.is_some() && !path.starts_with('-') => {
+                check.get_or_insert_default().push(PathBuf::from(path));
+            }
             _ => return Err(anyhow!(USAGE)),
         }
     }
@@ -331,6 +362,12 @@ fn main() -> Result<()> {
                     args.push(arg.clone());
                     args.extend(rest.next().map(|path| container::inner(path.as_ref())));
                 }
+                "--linter" | "--ignore" => {
+                    args.push(arg.clone());
+                    args.extend(rest.next().cloned());
+                }
+                // The paths to check.
+                arg if !arg.starts_with('-') => {}
                 _ => args.push(arg.clone()),
             }
         }
@@ -342,7 +379,17 @@ fn main() -> Result<()> {
             .cloned()
             .collect();
         let rpmlint = matches!(options.lint.linter, lint::Linter::Rpmlint);
-        return container::serve(image, args, mounts, rpmlint, options.lint.shellcheck);
+        let shellcheck = options.lint.shellcheck;
+        return match check {
+            Some(paths) => container::check(image, args, &paths, mounts, rpmlint, shellcheck)
+                .map(ExitCode::from),
+            None => container::serve(image, args, mounts, rpmlint, shellcheck)
+                .map(|()| ExitCode::SUCCESS),
+        };
+    }
+    if let Some(paths) = check {
+        let passed = check::run(&paths, strict, options)?;
+        return Ok(if passed { ExitCode::SUCCESS } else { ExitCode::FAILURE });
     }
     let (connection, io_threads) = Connection::stdio();
     let mut params = connection.initialize(serde_json::to_value(capabilities())?)?;
@@ -359,9 +406,7 @@ fn main() -> Result<()> {
     let latest = diagnostics.clone();
     let ignore = std::mem::take(&mut options.ignore);
     let publish: Publish = Arc::new(move |uri, version, mut diagnostics, linted| {
-        diagnostics
-            .retain(|d| !matches!(&d.code, Some(NumberOrString::String(c)) if ignore.contains(c)));
-        checks::prefer_rpm_errors(&mut diagnostics);
+        filter(&mut diagnostics, &ignore);
         if let Ok(mut latest) = latest.lock() {
             let latest = latest.entry(uri.as_str().to_string()).or_default();
             if linted {
@@ -434,7 +479,7 @@ fn main() -> Result<()> {
     linter.join().map_err(|_| anyhow!("the lint thread panicked"))?;
     drop(connection);
     io_threads.join()?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Write the file URIs of a message of the editor as specls does, as it compares them: VS Code

@@ -174,6 +174,30 @@ spec's text, without running its code:
 specls reports each `Obsoletes` dependency, where rpm reports only the last one of its line. Like the duplicates, the tags
 and sections in the branches of a conditional that exclude each other are not repeated.
 
+## Checking specs without an editor
+
+`specls check [OPTIONS] [PATH]...` prints the findings of the specs, for a CI. It takes the same options as the server,
+`--container` included, and ignores those that only matter in an editor, like `--no-bump`.
+
+A `PATH` is a spec, or a directory whose specs are looked for like those of a workspace, up to three directories deep.
+By default, it is the current directory. Start the command at the root of the repository even to check a single spec:
+the dependencies are also looked for in the specs of the current directory, as when an editor starts there.
+
+Each finding is on its own line, as `path:line:column: severity: message`, where the severity is `error`, `warning`,
+`info` or `hint`. The message starts with the code that `--ignore` takes. The branches that the build skips are no
+findings. The summary, and the tools that specls doesn't find, go to the standard error.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The specs have no error, and with `--strict`, no warning either. |
+| 1 | A spec has an error, or with `--strict`, a warning. |
+| 2 | specls couldn't check the specs: a wrong option, no spec to check, or a linter that fails. |
+
+A tool that isn't installed doesn't fail the command: specls does without it, and says so. As in an editor, specls runs
+rpmlint by default only in a container, and checks the dependencies only in a container or with `--packages`.
+
+specls checks the sources of the specs only. To check the packages you build, run rpmlint on them.
+
 ## Choosing what specls reports
 
 - `--linter none` runs no linter.

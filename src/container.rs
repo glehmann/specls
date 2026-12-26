@@ -159,10 +159,7 @@ pub fn serve(
     rpmlint: bool,
     shellcheck: bool,
 ) -> Result<()> {
-    let engine = ["podman", "docker"]
-        .into_iter()
-        .find(|e| Command::new(e).arg("--version").output().is_ok_and(|o| o.status.success()))
-        .context("--container needs podman or docker")?;
+    let engine = engine()?;
     if std::io::stdin().is_terminal() {
         eprintln!(
             "specls: {} is ready",
@@ -207,6 +204,70 @@ pub fn serve(
         args.extend(["--macro-cache".into(), inner(&cache)]);
         mounts.push(cache);
     }
+    let mut cmd = command(engine, &tag, &args, mounts)?;
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
+        bail!("running {engine}: no standard input or output");
+    };
+    // Its answer to initialize, already given, is dropped.
+    Message::Request(initialize).write(&mut to)?;
+    initialized.write(&mut to)?;
+    let mut from = BufReader::new(from);
+    Message::read(&mut from)?;
+    std::thread::spawn(move || std::io::copy(&mut input, &mut to));
+    // Not with `copy()`, as stdout holds the end of a message until a line end.
+    let mut out = std::io::stdout();
+    loop {
+        let bytes = from.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        out.write_all(bytes)?;
+        out.flush()?;
+        let read = bytes.len();
+        from.consume(read);
+    }
+    std::process::exit(child.wait()?.code().unwrap_or(1));
+}
+
+fn engine() -> Result<&'static str> {
+    ["podman", "docker"]
+        .into_iter()
+        .find(|e| Command::new(e).arg("--version").output().is_ok_and(|o| o.status.success()))
+        .context("--container needs podman or docker")
+}
+
+/// Runs `specls check` in a container of `image`, with `args`, on `paths`: returns its exit code.
+pub fn check(
+    image: &str,
+    mut args: Vec<String>,
+    paths: &[PathBuf],
+    mut mounts: Vec<PathBuf>,
+    rpmlint: bool,
+    shellcheck: bool,
+) -> Result<u8> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    args.insert(0, "check".into());
+    for path in paths {
+        let resolved = path.canonicalize().with_context(|| format!("no {}", path.display()))?;
+        // The current directory is shared already.
+        match resolved.strip_prefix(&cwd) {
+            Ok(inside) => args.push(inner(&Path::new(".").join(inside))),
+            Err(_) => {
+                args.push(inner(&resolved));
+                mounts.push(resolved);
+            }
+        }
+    }
+    let engine = engine()?;
+    let tag = derived_image(engine, image, rpmlint, shellcheck, || Ok(()))?;
+    let status = command(engine, &tag, &args, mounts)?.stdin(Stdio::null()).status()?;
+    Ok(status.code().and_then(|code| code.try_into().ok()).unwrap_or(2))
+}
+
+/// The command running specls with `args` in a container of the image `tag`: the paths of `mounts`
+/// and the current directory are shared at the path that [`inner`] gives.
+fn command(engine: &str, tag: &str, args: &[String], mut mounts: Vec<PathBuf>) -> Result<Command> {
     let cwd = std::env::current_dir()?;
     mounts.push(cwd.clone());
     let mut cmd = Command::new(engine);
@@ -231,30 +292,8 @@ pub fn serve(
         .map(|path| if path.is_dir() { path } else { path.parent().unwrap_or(&path).into() })
         .collect();
     cmd.args(dirs.iter().flat_map(|dir| mount(dir)));
-    cmd.args(["-w", &inner(&cwd), &tag, "specls"]).args(args);
-    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
-    let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
-        bail!("running {engine}: no standard input or output");
-    };
-    // Its answer to initialize, already given, is dropped.
-    Message::Request(initialize).write(&mut to)?;
-    initialized.write(&mut to)?;
-    let mut from = BufReader::new(from);
-    Message::read(&mut from)?;
-    std::thread::spawn(move || std::io::copy(&mut input, &mut to));
-    // Not with `copy()`, as stdout holds the end of a message until a line end.
-    let mut out = std::io::stdout();
-    loop {
-        let bytes = from.fill_buf()?;
-        if bytes.is_empty() {
-            break;
-        }
-        out.write_all(bytes)?;
-        out.flush()?;
-        let read = bytes.len();
-        from.consume(read);
-    }
-    std::process::exit(child.wait()?.code().unwrap_or(1));
+    cmd.args(["-w", &inner(&cwd), tag, "specls"]).args(args);
+    Ok(cmd)
 }
 
 /// The token of the progress of the build, and the id of the request creating it.

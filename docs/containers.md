@@ -11,6 +11,9 @@ specls --container registry.fedoraproject.org/fedora:45
 specls uses podman, or docker when podman is not installed. On macOS and Windows, start the virtual machine of podman
 first, with `podman machine start`, or Docker Desktop.
 
+To check specs in a container without an editor, use
+[`specls check --container IMAGE`](diagnostics.md#checking-specs-without-an-editor).
+
 ## The image
 
 At its first run, specls builds an image from `IMAGE`, with the package manager of `IMAGE`: dnf, yum or zypper. It

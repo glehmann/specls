@@ -170,6 +170,8 @@ pub enum Job {
     /// They are those of the workspace at startup, or else those that
     /// `changed` since, of which those not seen yet are new.
     Files { paths: Vec<PathBuf>, changed: bool },
+    /// Nothing comes after: the loop ends once the specs are linted.
+    End,
 }
 
 /// What checks the dependencies: the packages of the repositories, and those
@@ -177,7 +179,7 @@ pub enum Job {
 pub struct Dependencies {
     repos: Arc<Mutex<crate::repos::Repos>>,
     /// The specs of the workspace.
-    specs: BTreeSet<PathBuf>,
+    pub specs: BTreeSet<PathBuf>,
     on_disk: HashMap<PathBuf, OnDisk>,
     /// The packages each spec checked builds, by URI, as of its last check.
     provided: HashMap<String, Names>,
@@ -289,7 +291,7 @@ fn requeue(
 
 /// Lint the latest text of each changed document once no change has come in
 /// for [`DEBOUNCE`], and the specs on disk in between, until the job channel
-/// closes, handing each document's diagnostics, and its version, to
+/// closes, or [`Job::End`], handing each document's diagnostics, and its version, to
 /// `publish`: those of an open document twice, first with the previous
 /// findings of the linter, as it is slower. With `dependencies`, the dependencies no package provides are
 /// reported too. `warn` tells the user the first failure of the linter.
@@ -417,6 +419,7 @@ pub fn lint_loop(
     let others = |open: &HashMap<String, (Uri, i32, String)>, checked: &[String]| -> Vec<String> {
         open.keys().filter(|key| !checked.contains(key)).cloned().collect()
     };
+    let mut last = false;
     loop {
         let job = if !pending.is_empty() {
             match jobs.recv_timeout(DEBOUNCE) {
@@ -473,6 +476,8 @@ pub fn lint_loop(
                 }
                 Err(TryRecvError::Disconnected) => return,
             }
+        } else if last {
+            return;
         } else {
             match jobs.recv() {
                 Ok(job) => job,
@@ -492,6 +497,7 @@ pub fn lint_loop(
                 let path = url::Url::parse(uri.as_str()).ok().and_then(|u| u.to_file_path().ok());
                 files.extend(path.filter(|p| !files.contains(p)));
             }
+            Job::End => last = true,
             Job::Files { paths, changed } => {
                 if let Some(dependencies) = &mut dependencies {
                     dependencies.specs.extend(paths.iter().cloned());

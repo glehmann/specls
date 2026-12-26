@@ -42,6 +42,7 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
 - **See what the build skips.** specls fades inactive `%if` branches. Hover over one to find out why.
 - **Rename a subpackage.** Update its sections and dependencies throughout the spec in one edit.
 - **Apply quick fixes.** Declare patch files, remove duplicate entries or escape a macro in `%changelog`.
+- **Check the specs in your CI.** [`specls check`](#checking-specs-in-a-ci) prints the same findings without an editor.
 - **Target another distribution.** Use its macros, linter and package repositories [in a container](#in-containers).
 
 > [!NOTE]
@@ -276,9 +277,35 @@ To hide individual diagnostics, repeat `--ignore` for each code, for example `--
 The [diagnostics reference](docs/diagnostics.md) lists the codes, explains when each check applies and describes
 the available quick fixes.
 
+## Checking specs in a CI
+
+`specls check` prints the findings that the editor shows. To check all the specs of a repository with the macros,
+the packages and the rpmlint of Fedora 45, run at its root:
+
+```sh
+specls check --container registry.fedoraproject.org/fedora:45
+```
+
+specls prints a line for each finding, then a summary:
+
+```
+curl/curl.spec:12:16: error: package-not-found opensl-devel
+curl/curl.spec:31:1: hint: unused-macro %{with_http3}
+1 spec checked: 1 error, 0 warnings
+```
+
+The command fails when it finds an error, like this missing package. Add `--strict` to fail on warnings too. To accept a
+finding, pass its code to `--ignore`, like `--ignore unused-macro`.
+
+Give files or directories to check only some of the specs, like `specls check curl/curl.spec`. If your CI job already
+runs in a container of the distribution, install specls, rpmlint and ShellCheck there and drop `--container`. See
+[Checking specs without an editor](docs/diagnostics.md#checking-specs-without-an-editor) for the exit codes and what
+specls checks.
+
 ## Options
 
 ```
+specls check [--strict] [OPTIONS] [PATH]...
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
        [--rpmlint-config PATH] [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
        [--no-shellcheck] [--no-checks] [--ignore CODE]... [--expand | --no-expand]
@@ -299,6 +326,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
 | `--rpmlintrc-dir DIR` | Load `DIR/<package>.rpmlintrc` after the filters in the spec's directory. |
 | `--macro-cache DIR` | Copy RPM macro files to `DIR` so your editor can open them with Go to Definition. |
 | `--spec-doc FILE` | Use `FILE`, a copy of RPM's `spec.md`, for hover help. By default, specls uses [RPM's manual](#rpms-manual). |
+| `--strict` | Make `specls check` fail on warnings too. |
 | `--version` | Print the specls version and exit. |
 
 By default, specls asks RPM to expand macros if you're in a container or using rpmlint or rpmcrab.
