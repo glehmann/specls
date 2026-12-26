@@ -50,8 +50,8 @@ exports.run = async () => {
     assert.match(scope(option), /^source\.rpmspec .*constant\.other\.option/, option);
   }
   assert.match(scope("%if"), /keyword\.control\.conditional\.rpmspec/);
-  // the braces of a macro are brackets, even in what the shell grammar reads as a string
-  for (const text of ["{optflags}", "{_libdir}/first"]) {
+  // the braces are brackets, in Lua too, and those of a macro even in what the shell grammar reads as a string
+  for (const text of ["{optflags}", "{_libdir}/first", "{ 23 }"]) {
     const open = doc.getText().indexOf(text);
     const editor = vscode.window.activeTextEditor;
     editor.selection = new vscode.Selection(doc.positionAt(open), doc.positionAt(open));

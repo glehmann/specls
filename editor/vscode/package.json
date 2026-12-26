@@ -75,10 +75,6 @@
         "language": "rpmspec",
         "scopeName": "source.rpmspec",
         "path": "./syntaxes/rpmspec.tmLanguage.json",
-        "embeddedLanguages": {
-          "meta.embedded.block.shellscript": "shellscript",
-          "meta.embedded.block.lua": "lua"
-        },
         "tokenTypes": {
           "entity.name.function.preprocessor.rpmspec": "other"
         }
