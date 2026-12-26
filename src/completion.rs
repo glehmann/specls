@@ -322,6 +322,11 @@ pub fn complete(
     }
     let typed = typed(doc, position);
     let section = section_at(doc, position.line as usize);
+    if matches!(section, None | Some("package"))
+        && let Some(items) = crate::licenses::complete(doc, position)
+    {
+        return items;
+    }
     let range = doc.range(typed.start..doc.offset(position));
     let item = |label: String, kind, insert: String, deprecated: bool| {
         let docs = hover::describe(manual, &manual_key(label.trim_end_matches(['(', ':', ' '])));

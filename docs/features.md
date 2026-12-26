@@ -16,6 +16,8 @@ specls completes only what can be written where the cursor is:
   `ExcludeArch` tags, with rpm's macros that list them, like `%{ix86}`;
 - the package names in the dependency tags but `Provides`. The packages the workspace builds come first, then those of
   the repositories, with the provides that specs require, like `pkgconfig(glib-2.0)` or `perl(Foo)`;
+- the SPDX identifiers in the `License` tags, with the full name of each license, then `AND`, `OR` and `WITH`, and the
+  exceptions after `WITH`;
 - the options of the parametric macros after a `-`, like the `-p` of `%autosetup -p1`, from the macro's definition in
   the spec or in rpm's macro files. rpm's manual describes those of `%setup`, `%patch` and `%autosetup`;
 - the patch files that the spec doesn't name yet, after a `Patch` tag.
@@ -104,6 +106,8 @@ Other actions:
 - **Suppress a finding**: specls adds an `addFilter` to the rpmlintrc that the linter loads for the spec, and creates it
   when there is none. specls writes the file itself, rather than leave it in a buffer to save, and lints the open specs
   again.
+- **Replace an old license name**: with the cursor on `GPLv2` in a `License` tag, specls writes `GPL-2.0-only`. For a
+  name that may mean several licenses, like `LGPL` or `BSD`, it offers each of them.
 - **Declare the patches**: specls adds the patch files that the spec doesn't declare, with the next numbers, after the
   last `Patch` tag.
 - **Remove an unused macro**: specls removes the lines of a definition that `unused-macro` reports.

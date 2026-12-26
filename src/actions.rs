@@ -1,5 +1,5 @@
 //! Code actions: fix or suppress a finding of the linter, remove the unused
-//! macros and the duplicates, declare the patch files, add a changelog entry,
+//! macros and the duplicates, replace the old names of licenses, declare the patch files, add a changelog entry,
 //! bump the release, and show the spec as rpm sees it.
 
 use std::collections::HashMap;
@@ -17,13 +17,14 @@ use lsp_types::{
 use crate::document::Document;
 use crate::links;
 
-/// The actions on `doc`, the findings suppressed in `rpmlintrc` when given,
+/// The actions on `range` of `doc`, the findings suppressed in `rpmlintrc` when given,
 /// and the bump of the release with `bump`. The unused macros and the
 /// duplicates are removed only when `current`, the findings of the text of
 /// `doc`, has them: the editor moves the findings it holds with the text
 /// changed since, and one could be on a line that is no duplicate anymore.
 pub fn actions(
     doc: &Document,
+    range: Range,
     diagnostics: &[Diagnostic],
     rpmlintrc: Option<&Path>,
     bump: bool,
@@ -42,6 +43,7 @@ pub fn actions(
         .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
+    actions.extend(replace_licenses(doc, range).map(CodeActionOrCommand::CodeAction));
     actions.extend(declare_patches(doc).map(CodeActionOrCommand::CodeAction));
     let (date, packager) = (today(), packager(doc));
     actions.extend(changelog_entry(doc, &date, &packager).map(CodeActionOrCommand::CodeAction));
@@ -186,6 +188,21 @@ fn remove_lines(doc: &Document, diagnostic: &Diagnostic, title: String) -> Optio
         edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), vec![edit])]))),
         is_preferred: Some(true),
         ..Default::default()
+    })
+}
+
+/// Write the SPDX identifiers of the old names of licenses in `range`: one
+/// action for each identifier that a name may mean.
+fn replace_licenses(doc: &Document, range: Range) -> impl Iterator<Item = CodeAction> {
+    crate::licenses::replacements(doc, range).into_iter().flat_map(move |(name, edits)| {
+        let only = edits.len() == 1;
+        edits.into_iter().map(move |edit| CodeAction {
+            title: format!("Replace {name} with {}", edit.new_text),
+            kind: Some(CodeActionKind::QUICKFIX),
+            edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), vec![edit])]))),
+            is_preferred: Some(only),
+            ..Default::default()
+        })
     })
 }
 
@@ -555,7 +572,7 @@ mod tests {
         );
         // Not with the findings of another version of the text.
         let titles = |current: &[Diagnostic]| {
-            let actions = actions(&d, &found, None, false, current).into_iter();
+            let actions = actions(&d, Range::default(), &found, None, false, current).into_iter();
             actions.filter_map(|a| match a {
                 CodeActionOrCommand::CodeAction(a) => Some(a.title),
                 _ => None,

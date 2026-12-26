@@ -1,7 +1,11 @@
-//! Hover on the licenses of the `License` tags: the name, the category and the approvals of the
-//! SPDX identifiers, and the identifiers of the old names, like `GPLv2`.
+//! The licenses of the `License` tags. The hover tells the name, the category and the approvals of
+//! the SPDX identifiers, and the identifiers of the old names, like `GPLv2`. They complete, and
+//! replace the old names.
 
-use lsp_types::{Position, Range};
+use lsp_types::{
+    CompletionItem, CompletionItemKind, CompletionTextEdit, Documentation, MarkupContent,
+    MarkupKind, Position, Range, TextEdit,
+};
 
 use crate::document::Document;
 
@@ -180,19 +184,88 @@ fn names(value: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
+/// The value of the `License` tag on `line`, and where it starts in the document.
+fn value(doc: &Document, line: u32) -> Option<(usize, &str)> {
+    let text = doc.line(line as usize);
+    let (tag, value) = text.split_once(':')?;
+    let tag = tag.trim();
+    ["License", "SourceLicense"]
+        .iter()
+        .any(|name| tag.eq_ignore_ascii_case(name))
+        .then(|| (doc.offset(Position::new(line, 0)) + text.len() - value.len(), value))
+}
+
 /// The help for the license at `position`, with its range.
 pub fn hover(doc: &Document, position: Position) -> Option<(String, Range)> {
-    let line = doc.line(position.line as usize);
-    let (tag, value) = line.split_once(':')?;
-    let tag = tag.trim();
-    if !["License", "SourceLicense"].iter().any(|name| tag.eq_ignore_ascii_case(name)) {
-        return None;
-    }
-    let start = doc.offset(Position::new(position.line, 0)) + line.len() - value.len();
+    let (start, value) = value(doc, position.line)?;
     let offset = doc.offset(position).checked_sub(start)?;
     let name = names(value).into_iter().find(|n| n.start <= offset && offset <= n.end)?;
     let text = describe(&value[name.clone()])?;
     Some((text, doc.range(start + name.start..start + name.end)))
+}
+
+/// The licenses in `range`, on its first line, that aren't valid identifiers, or deprecated ones,
+/// with the edits that write each of the identifiers they may mean.
+pub fn replacements(doc: &Document, range: Range) -> Vec<(&str, Vec<TextEdit>)> {
+    let Some((start, value)) = value(doc, range.start.line) else { return Vec::new() };
+    let selected = doc.offset(range.start)..=doc.offset(range.end);
+    names(value)
+        .into_iter()
+        .map(|n| (&value[n.clone()], start + n.start..start + n.end))
+        .filter(|(_, n)| n.start <= *selected.end() && *selected.start() <= n.end)
+        .filter(|(name, _)| license(name).is_none_or(|l| l.flags.contains('d')))
+        .map(|(name, bytes)| {
+            let mut ids = renamed(name);
+            if ids.is_empty() {
+                ids = similar(name);
+            }
+            let range = doc.range(bytes);
+            (name, ids.into_iter().map(|id| TextEdit::new(range, id.to_string())).collect())
+        })
+        .collect()
+}
+
+/// What can be written at `position` in a `License` tag: a license, an exception after `WITH`, or
+/// an operator after a license.
+pub fn complete(doc: &Document, position: Position) -> Option<Vec<CompletionItem>> {
+    let (start, _) = value(doc, position.line)?;
+    let before = doc.text.get(start..doc.offset(position))?;
+    let word = before.rfind(|c: char| c.is_whitespace() || "()".contains(c)).map_or(0, |i| i + 1);
+    if before[word..].starts_with('%') {
+        return None;
+    }
+    let range = doc.range(start + word..doc.offset(position));
+    let item = |label: &str, kind| CompletionItem {
+        label: label.to_string(),
+        kind: Some(kind),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(range, label.to_string()))),
+        ..Default::default()
+    };
+    let previous = before[..word].trim_end();
+    let last = previous.rsplit(|c: char| c.is_whitespace() || c == '(').next().unwrap_or_default();
+    let exception = last == "WITH";
+    if !exception && !["", "and", "or"].contains(&last.to_lowercase().as_str()) {
+        let operators = ["AND", "OR", "WITH"];
+        return Some(operators.map(|o| item(o, CompletionItemKind::OPERATOR)).into());
+    }
+    let licenses = rows().filter_map(|row| match row[..] {
+        [id, name, category, flags] if !flags.contains('d') && flags.contains('x') == exception => {
+            Some(License { id, name, category, flags })
+        }
+        _ => None,
+    });
+    Some(
+        licenses
+            .map(|license| CompletionItem {
+                detail: Some(license.name.to_string()),
+                documentation: Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: details(&license),
+                })),
+                ..item(license.id, CompletionItemKind::ENUM_MEMBER)
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -246,5 +319,43 @@ mod tests {
         assert_eq!(at(1, 12).unwrap().1, Range::new(Position::new(1, 10), Position::new(1, 15)));
         assert!(at(1, 17).is_none());
         assert!(at(1, 21).unwrap().0.starts_with("**MIT**"));
+    }
+
+    #[test]
+    fn the_old_names_are_replaced() {
+        let d = doc("License: GPLv2 and LGPL and MIT and GPL-2.0+ and GNU\n");
+        let at = |start, end| {
+            let range = Range::new(Position::new(0, start), Position::new(0, end));
+            let edits = |edits: Vec<TextEdit>| edits.into_iter().map(|e| e.new_text).collect();
+            let found = replacements(&d, range).into_iter();
+            found.map(|(name, e)| (name, edits(e))).collect::<Vec<(&str, Vec<String>)>>()
+        };
+        assert_eq!(at(10, 10), [("GPLv2", vec!["GPL-2.0-only".to_string()])]);
+        assert_eq!(at(20, 20)[0].1.len(), 6);
+        assert!(at(29, 29).is_empty());
+        assert_eq!(at(0, 53).len(), 4);
+        assert_eq!(at(38, 38), [("GPL-2.0+", vec!["GPL-2.0-or-later".to_string()])]);
+        assert!(at(51, 51)[0].1.is_empty());
+    }
+
+    #[test]
+    fn the_licenses_the_exceptions_and_the_operators_complete() {
+        let labels = |line: &str| {
+            let d = doc(&format!("{line}\n"));
+            let items = complete(&d, Position::new(0, line.len() as u32))?;
+            Some(items.into_iter().map(|i| i.label).collect::<Vec<_>>())
+        };
+        for line in ["License: ", "License: GPL-2", "License: MIT AND (", "License: (MIT or G"] {
+            let labels = labels(line).unwrap();
+            assert!(labels.contains(&"GPL-2.0-only".to_string()), "{line}");
+            assert!(!labels.iter().any(|l| l == "GPL-2.0" || l == "Classpath-exception-2.0"));
+        }
+        let exceptions = labels("License: GPL-2.0-only WITH Cl").unwrap();
+        assert!(exceptions.contains(&"Classpath-exception-2.0".to_string()));
+        assert!(!exceptions.contains(&"MIT".to_string()));
+        assert_eq!(labels("License: MIT ").unwrap(), ["AND", "OR", "WITH"]);
+        assert_eq!(labels("License: (MIT) A").unwrap(), ["AND", "OR", "WITH"]);
+        assert!(labels("License: %").is_none());
+        assert!(labels("Name: M").is_none());
     }
 }

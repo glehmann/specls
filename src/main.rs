@@ -1056,6 +1056,7 @@ impl Server {
                 drop(latest);
                 let mut found = actions::actions(
                     doc,
+                    p.range,
                     &p.context.diagnostics,
                     rpmlintrc.as_deref(),
                     s.bump,
