@@ -10,7 +10,7 @@ specls completes only what can be written where the cursor is:
 - the preamble tags, at the start of the lines of the preamble and of the `%package` sections. It proposes the next free
   `SourceN:` and `PatchN:`, and marks rpm's deprecated tags;
 - the keywords of the sections, scriptlets, conditionals and macro definitions, after a `%` at the start of a line, and
-  the directives of `%files` in it;
+  the directives of `%files` in it, with an example of each;
 - the macro names after `%` and `%{`, those of the spec and those of rpm;
 - the architectures after `%ifarch`, `%ifnarch` and `%elifarch`, and in the `BuildArch`, `ExclusiveArch` and
   `ExcludeArch` tags, with rpm's macros that list them, like `%{ix86}`;
@@ -20,7 +20,8 @@ specls completes only what can be written where the cursor is:
   exceptions after `WITH`;
 - the options of the parametric macros after a `-`, like the `-p` of `%autosetup -p1`, from the macro's definition in
   the spec or in rpm's macro files. rpm's manual describes those of `%setup`, `%patch` and `%autosetup`;
-- the patch files that the spec doesn't name yet, after a `Patch` tag.
+- the files beside the spec, or in `../SOURCES`, that it doesn't name yet: the patches after a `Patch` tag, and the
+  others after a `Source` tag.
 
 As you type the arguments of a parametric macro, its signature shows its options, and the one you type.
 

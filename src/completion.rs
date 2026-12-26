@@ -131,24 +131,25 @@ const KEYWORDS: &[&str] = &[
     "%undefine",
 ];
 
-/// Directives starting a `%files` line.
-const FILES_DIRECTIVES: &[&str] = &[
-    "%license",
-    "%doc",
-    "%docdir",
-    "%config",
-    "%config(noreplace)",
-    "%config(missingok)",
-    "%dir",
-    "%ghost",
-    "%attr(",
-    "%defattr(",
-    "%verify(",
-    "%exclude",
-    "%artifact",
-    "%readme",
-    "%missingok",
-    "%caps(",
+/// Directives starting a `%files` line, and an example of each.
+const FILES_DIRECTIVES: &[(&str, &str)] = &[
+    ("%license", "%license COPYING"),
+    ("%doc", "%doc README.md"),
+    ("%docdir", "%docdir %{_datadir}/foo/help"),
+    ("%config", "%config %{_sysconfdir}/foo.conf"),
+    ("%config(noreplace)", "%config(noreplace) %{_sysconfdir}/foo.conf"),
+    ("%config(missingok)", "%config(missingok) %{_sysconfdir}/foo.conf"),
+    ("%dir", "%dir %{_sysconfdir}/foo"),
+    ("%ghost", "%ghost %{_localstatedir}/log/foo.log"),
+    ("%attr(", "%attr(0640, root, adm) %{_sysconfdir}/foo.conf"),
+    ("%defattr(", "%defattr(0644, root, root, 0755)"),
+    ("%verify(", "%verify(not size mtime filedigest) %{_sysconfdir}/foo.conf"),
+    ("%lang(", "%lang(fr) %{_mandir}/fr/man1/foo.1*"),
+    ("%exclude", "%exclude %{_libdir}/foo/*.a"),
+    ("%artifact", "%artifact %{_datadir}/foo/cache"),
+    ("%readme", "%readme %{_docdir}/foo/README.md"),
+    ("%missingok", "%missingok %{_sysconfdir}/foo.conf"),
+    ("%caps(", "%caps(cap_net_raw=ep) %{_bindir}/foo"),
 ];
 
 /// rpm's macros listing architectures, like `%{ix86}`.
@@ -314,7 +315,7 @@ pub fn complete(
     if doc.line(position.line as usize).trim_start().starts_with('#') {
         return Vec::new();
     }
-    if let Some(items) = patch_files(doc, position) {
+    if let Some(items) = local_files(doc, position) {
         return items;
     }
     if let Some(items) = arches(doc, position, &system_macros) {
@@ -354,8 +355,9 @@ pub fn complete(
                     item(k.to_string(), CompletionItemKind::KEYWORD, k.to_string(), false)
                 }));
                 if section == Some("files") {
-                    items.extend(FILES_DIRECTIVES.iter().map(|d| {
-                        item(d.to_string(), CompletionItemKind::KEYWORD, d.to_string(), false)
+                    items.extend(FILES_DIRECTIVES.iter().map(|(d, example)| CompletionItem {
+                        detail: Some(example.to_string()),
+                        ..item(d.to_string(), CompletionItemKind::KEYWORD, d.to_string(), false)
                     }));
                 }
             }
@@ -395,27 +397,44 @@ pub fn complete(
     items
 }
 
-/// After a `Patch` tag, the patch files of the spec's directory it does not
-/// name yet.
-fn patch_files(doc: &Document, position: Position) -> Option<Vec<CompletionItem>> {
+/// After a `Patch` tag, the patch files beside the spec, or in the SOURCES directory beside its
+/// own, that it does not name yet. After a `Source` tag, the other files.
+fn local_files(doc: &Document, position: Position) -> Option<Vec<CompletionItem>> {
     let line_offset = doc.offset(Position::new(position.line, 0));
     let before = &doc.line(position.line as usize)[..doc.offset(position) - line_offset];
     let (tag, value) = before.split_once(':')?;
-    let number = tag.trim_end().to_lowercase().strip_prefix("patch")?.to_string();
-    if !number.chars().all(|c| c.is_ascii_digit()) {
+    let tag = tag.trim().trim_end_matches(|c: char| c.is_ascii_digit()).to_lowercase();
+    let patch = tag == "patch";
+    // A name with macros, or a URL.
+    if !patch && tag != "source" || value.contains(['%', '/']) {
         return None;
     }
     let start = line_offset + before.len() - value.trim_start().len();
     let range = doc.range(start..doc.offset(position));
     let dir = crate::links::doc_dir(doc)?;
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned()))
+    let tags = crate::checks::tags(doc);
+    let declared: Vec<&str> =
+        tags.iter().filter_map(|t| crate::links::basename(t.value.as_deref()?)).collect();
+    let mut names: Vec<String> = [dir.join("../SOURCES"), dir]
+        .iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten().filter(|e| e.path().is_file()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| {
-            (n.ends_with(".patch") || n.ends_with(".diff")) && !doc.text.contains(n.as_str())
+            // The spec, and the lists of the sources kept elsewhere, are no sources.
+            let skipped = n.starts_with('.')
+                || n.ends_with('~')
+                || n.ends_with(".spec")
+                || ["sources", "sha1.lst"].contains(&n.as_str());
+            patch == (n.ends_with(".patch") || n.ends_with(".diff"))
+                && !skipped
+                && !declared.contains(&n.as_str())
+                // Those of a %patchlist.
+                && !(patch && doc.text.contains(n.as_str()))
         })
         .collect();
     names.sort();
+    names.dedup();
     Some(
         names
             .into_iter()
@@ -724,5 +743,39 @@ Requires: x8
         assert_eq!(edit.new_text, "srcname");
         // Nothing in the changelog.
         assert!(labels(16, 3).is_empty());
+    }
+
+    #[test]
+    fn the_local_files_complete_in_the_source_and_patch_tags() {
+        let dir = std::env::temp_dir().join(format!("specls-files-{}", std::process::id()));
+        for file in [
+            "SPECS/foo.spec",
+            "SPECS/foo-1.tgz",
+            "SPECS/foo.service",
+            "SPECS/sources",
+            "SPECS/README",
+            "SPECS/a.patch",
+            "SOURCES/foo.conf",
+            "SOURCES/b.patch",
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let text = "Name: foo\nSource0: https://example.org/%{name}-1.tgz\nSource1: fo\n\
+                    Patch0: \nSource2: %{na\nPatch1: a.patch\n%files\n%doc README\n";
+        let uri = crate::links::file_uri(&dir.join("SPECS/foo.spec")).unwrap();
+        let mut parser = crate::document::tests::parser();
+        let d = Document::new(&mut parser, uri, 1, text.into()).unwrap();
+        let labels = |line, character| {
+            let items = local_files(&d, Position::new(line, character))?;
+            Some(items.into_iter().map(|i| i.label).collect::<Vec<_>>())
+        };
+        assert_eq!(labels(2, 11).unwrap(), ["README", "foo.conf", "foo.service"]);
+        assert_eq!(labels(3, 8).unwrap(), ["b.patch"]);
+        assert!(labels(1, 20).is_none());
+        assert!(labels(4, 13).is_none());
+        assert!(labels(0, 7).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
