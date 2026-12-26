@@ -16,6 +16,7 @@
 <p align="center">
   <a href="#getting-started">Install</a> ·
   <a href="editor/vscode/README.md">VS Code</a> ·
+  <a href="#checking-specs-in-ci">CI</a> ·
   <a href="#options">Options</a> ·
   <a href="#in-containers">Containers</a> ·
   <a href="#documentation">Documentation</a>
@@ -24,7 +25,8 @@
 specls catches mistakes in RPM spec files as you type. Jump from a `BuildRequires` entry to the spec that builds the
 package, hover over a macro to see its value, or bump the release and add a changelog entry in one action.
 
-Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor that supports LSP.
+Use the [VS Code extension](editor/vscode/README.md), run specls in any editor that supports LSP, or check specs
+from the command line with [`specls check`](#checking-specs-in-ci).
 
 ![The LZ4 spec with inactive branches faded, an undefined macro underlined and a hover showing two definitions of %{_libdir}](docs/screenshot.png)
 
@@ -36,13 +38,17 @@ Use the [VS Code extension](editor/vscode/README.md) or run specls in any editor
   saving the file. You can also run rpmlint, rpmcrab or ShellCheck [as you type](#diagnostics).
 - **Complete your spec.** Get suggestions for tags, sections, macros, architectures and package names. Type
   `%autosetup -` to see which options the macro accepts.
+- **Add sources and patches.** Request completion after `Source0:` or `Patch0:` to list undeclared files beside
+  the spec or in `../SOURCES`. Hover over a patch to see which files it changes.
+- **Write SPDX license expressions.** Complete identifiers, operators and exceptions in `License:`. A quick fix replaces
+  `GPLv2` with `GPL-2.0-only`. For an ambiguous name like `BSD`, you choose the license.
 - **Trace a macro.** See its value inline and jump to its definition in your spec or RPM's system macro files.
-- **Follow dependencies across specs.** Find the packages [your workspace](#choosing-a-workspace) builds and the specs
-  that depend on them.
+- **Follow dependencies across specs.** Use Call Hierarchy to see which packages in
+  [your workspace](#choosing-a-workspace) may need a rebuild after a change.
 - **See what the build skips.** specls fades inactive `%if` branches. Hover over one to find out why.
 - **Rename a subpackage.** Update its sections and dependencies throughout the spec in one edit.
-- **Apply quick fixes.** Declare patch files, remove duplicate entries or escape a macro in `%changelog`.
-- **Check the specs in your CI.** [`specls check`](#checking-specs-in-a-ci) prints the same findings without an editor.
+- **Apply [quick fixes](docs/features.md#code-actions).** Correct typos in package and macro names, remove duplicate
+  entries or apply ShellCheck's suggested edits.
 - **Target another distribution.** Use its macros, linter and package repositories [in a container](#in-containers).
 
 > [!NOTE]
@@ -192,8 +198,14 @@ standard input and output.
 
 ### Try it
 
-Open [docs/demo.spec](docs/demo.spec) and hover over `%{version}` in `Source0`. You should see `1.10.0`.
-Then try the quick fix on the second `BuildRequires: gcc` line, or type `%{` to see which macros are available.
+Open [docs/demo.spec](docs/demo.spec) in your editor:
+
+- Hover over `%{version}` in `Source0` to see `1.10.0`. specls reads simple values like this without running RPM.
+- Hover over `BSD-2-Clause` in `License:` to see the full name, license category and a link to the license text.
+- Try the quick fix on the second `BuildRequires: gcc` line to remove the duplicate.
+- Type `%` on a new line in `%files` to see directives with examples, like `%config(noreplace) %{_sysconfdir}/foo.conf`.
+
+To see the diagnostics in a terminal, run `specls check docs/demo.spec` from the root of this repository.
 
 ## Choosing a workspace
 
@@ -218,6 +230,10 @@ rpms/
 
 specls now checks all three specs, even if you only open `curl.spec`. Try Go to Definition on `openssl-devel`
 in a `BuildRequires` line to jump to `openssl.spec`. Go to References lists the specs that depend on `openssl-devel`.
+
+To follow dependencies one level at a time, open Call Hierarchy on `Name: openssl` in `openssl.spec`. Incoming calls
+show the specs that require any package it builds. Outgoing calls show the specs that provide its dependencies.
+Start on the `devel` subpackage instead to limit incoming calls to specs that require `openssl-devel`.
 
 specls reads unopened specs from disk. If your `openssl` checkout is out of date, update it or open just `rpms/curl/`.
 
@@ -266,6 +282,14 @@ Helix and VS Code examples, mounted directories and distribution-specific limits
 dependencies and `%files` entries. Without rpmlint, specls catches common RPM warnings such as a second `Summary`
 or an invalid changelog date.
 
+specls also fades lines that RPM no longer needs, such as a `BuildRoot` tag, `rm -rf %{buildroot}` at the start of
+`%install` or a `%defattr` that repeats the defaults. A quick fix removes each redundant line.
+
+To check whether your dependencies are available, use [a container](#in-containers) or supply a package list with
+[`--packages FILE`](#options). With package data available, specls checks names and versions against both the
+repositories and your workspace. When you rename a package or change its version, specls rechecks the specs that
+require it, even if they're closed.
+
 **[ShellCheck](https://www.shellcheck.net/)** checks build sections and shell scriptlets when installed. specls masks
 RPM macros and skips inactive branches so warnings point to the right lines in your spec.
 
@@ -277,10 +301,10 @@ To hide individual diagnostics, repeat `--ignore` for each code, for example `--
 The [diagnostics reference](docs/diagnostics.md) lists the codes, explains when each check applies and describes
 the available quick fixes.
 
-## Checking specs in a CI
+## Checking specs in CI
 
-`specls check` prints the findings that the editor shows. To check all the specs of a repository with the macros,
-the packages and the rpmlint of Fedora 45, run at its root:
+Run `specls check` at the repository root to check the specs in the current directory and up to three directories
+below it. To use Fedora 45's macros, repositories and rpmlint, run:
 
 ```sh
 specls check --container registry.fedoraproject.org/fedora:45
@@ -297,10 +321,13 @@ curl/curl.spec:31:1: hint: unused-macro %{with_http3}
 The command fails when it finds an error, like this missing package. Add `--strict` to fail on warnings too. To accept a
 finding, pass its code to `--ignore`, like `--ignore unused-macro`.
 
-Give files or directories to check only some of the specs, like `specls check curl/curl.spec`. If your CI job already
-runs in a container of the distribution, install specls, rpmlint and ShellCheck there and drop `--container`. See
-[Checking specs without an editor](docs/diagnostics.md#checking-specs-without-an-editor) for the exit codes and what
-specls checks.
+Pass files or directories to check a subset, for example `specls check curl/curl.spec`. Stay at the repository root
+so dependency checks can still find packages built by the other specs.
+
+If your CI job already runs in a Podman or Docker container of the target distribution, install specls, rpmlint and
+ShellCheck there and omit `--container`. For dependency checks, populate the DNF or YUM cache first or pass
+`--packages FILE`. A missing tool alone won't fail the job.
+See [exit codes and output](docs/diagnostics.md#checking-specs-without-an-editor).
 
 ## Options
 
@@ -338,17 +365,6 @@ By default, specls queries the DNF or YUM cache once, without refreshing it. To 
 interpret `\t`. Don't pass `--latest-limit`: specls needs all the versions to check dependencies like `cmake < 4`.
 specls reloads the file when it changes.
 
-### RPM's manual
-
-Hover over `Name:` or `%prep` to read what RPM's manual says about it. If the manual isn't installed, specls uses `curl`
-to download it from RPM's GitHub repository, once, to `~/.cache/specls`, or `%LOCALAPPDATA%\specls` on Windows.
-
-specls picks the manual of your version of RPM. Without RPM, as on most Macs and Windows machines, it picks RPM 6.1.0's.
-Before 4.18.2, RPM had no such manual, or an incomplete one, so it picks 4.18.2's. When the manual isn't your version's,
-hover says which one it is, as it may describe features that your target distribution doesn't have.
-
-To avoid the download, pass your own copy with `--spec-doc FILE`.
-
 With `--rpmlintrc-dir`, specls takes the package name from the directory containing the spec. For example, if you
 suppress a warning in `foo/foo.spec`, specls writes the filter to `DIR/foo.rpmlintrc`.
 
@@ -357,6 +373,17 @@ to choose a different location. The cache preserves the original directory struc
 host and in the container.
 
 specls accepts `--stdio` for editors that pass it explicitly. Standard input and output are the only transport.
+
+### RPM's manual
+
+Hover over `Name:` or `%prep` to read the relevant section of RPM's manual. specls adds descriptions and examples
+for keywords the manual skips or only lists, such as `%global`, `%autosetup` and `%post`.
+
+If the manual isn't installed, specls uses `curl` to download it from RPM's GitHub repository and caches it in
+`~/.cache/specls` or `%LOCALAPPDATA%\specls` on Windows. To avoid the download, pass your own copy with `--spec-doc FILE`.
+
+specls looks for the manual that matches your RPM version. For versions before 4.18.2, it uses the more complete
+4.18.2 manual. Without RPM, it uses the 6.1.0 manual. When the versions differ, the hover shows the manual's version.
 
 ## Documentation
 

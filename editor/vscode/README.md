@@ -13,12 +13,17 @@ to the spec that provides it, or bump the release and add a changelog entry in o
   repeated `%files` entries. You can also use [rpmlint](https://github.com/rpm-software-management/rpmlint) or
   [rpmcrab](https://github.com/plusky/rpmcrab) for specs and [ShellCheck](https://www.shellcheck.net/) for scripts.
 - **Complete your spec.** Get suggestions for tags, sections, macros, architectures and package names. Type
-  `%autosetup -` to see the available options and get help as you enter arguments.
+  `%autosetup -` to see the available options. In `%files`, start a line with `%` to see directives with examples.
 - **Trace a macro.** See its value inline, hover for its definition or press `F12` to open the file that defines it.
-- **Inspect a patch.** Hover over a `Patch` tag to see the subject, author and a summary of changes by file.
+- **Add sources and patches.** Press `Ctrl+Space` after `Source0:` or `Patch0:` to list undeclared files beside the
+  spec or in `../SOURCES`. Hover over a `Patch` tag to see the subject, author and a summary of changes by file.
+- **Write SPDX license expressions.** Press `Ctrl+Space` in `License:` for identifiers, operators and exceptions.
+  Hover over a license for its full name and a link to the text, or press `Ctrl+.` on `GPLv2` to replace it with
+  `GPL-2.0-only`.
 - **Follow dependencies.** Press `Shift+F12` on a package name to find the specs that depend on it.
 - **Rename a subpackage.** Update its sections and dependencies throughout the spec in one edit.
-- **Apply quick fixes.** Declare patches, remove duplicates and delete unused macros.
+- **Apply quick fixes.** Correct typos in package and macro names, apply ShellCheck's fixes or remove lines RPM no
+  longer needs, such as a `BuildRoot` tag.
 - **See what the build skips.** specls fades inactive `%if` branches. Hover over one to find out why.
 - **Target another distribution.** Use its macros, linter and repositories [in a container](#working-with-another-distribution).
 
@@ -66,10 +71,11 @@ Open a `.spec` file and type `%{` to see the available macros. Hover over `%{ver
 
 | To… | VS Code command | Linux shortcut |
 | --- | --- | --- |
-| Complete a tag, macro or package name | Trigger Suggest | `Ctrl+Space` |
+| Complete a tag, macro, package name, license or filename | Trigger Suggest | `Ctrl+Space` |
 | See a macro value, patch summary or RPM help | Show or Focus Hover | `Ctrl+K Ctrl+I` |
 | Jump to a macro definition or the spec that provides a dependency | Go to Definition | `F12` |
 | Find uses of a macro or specs that depend on a package | Go to References | `Shift+F12` |
+| Follow dependencies between specs one level at a time | Peek Call Hierarchy | `Shift+Alt+H` |
 | Rename a macro or subpackage | Rename Symbol | `F2` |
 | Fix or suppress a warning, remove a duplicate or declare patches | Quick Fix… | `Ctrl+.` |
 | Bump the release or update to a new version | Refactor… | `Ctrl+Shift+R` |
@@ -89,6 +95,10 @@ If you keep all your specs in one repository, open its folder in VS Code. If you
 The Problems view shows errors and warnings for both repositories, even if you only open `curl.spec`.
 Place the cursor on `openssl-devel` in a `BuildRequires` line. Press `F12` to jump to `openssl.spec` or
 `Shift+F12` to see which specs depend on `openssl-devel`.
+
+To see what you may need to rebuild, place the cursor on `openssl` in `Name: openssl` and press `Shift+Alt+H`.
+Incoming calls show the specs that require any package built by `openssl.spec`. Press `Shift+Alt+H` again to
+switch between incoming calls and outgoing calls, which show the specs that provide its dependencies.
 
 specls reads unopened specs from disk. If your `openssl` checkout is out of date, update it or open just `rpms/curl/`.
 
