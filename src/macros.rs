@@ -1,4 +1,5 @@
-//! Macro navigation: definitions, references, highlights and rename.
+//! Macro navigation: definitions, references, highlights and rename. The tags that rpm defines
+//! macros from, like `Version:`, are the definitions of these macros.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -24,24 +25,7 @@ pub struct Occurrence {
 
 /// Every macro name in the document, in document order.
 pub fn occurrences(doc: &Document) -> Vec<Occurrence> {
-    let mut found = Vec::new();
-    let mut cursor = doc.tree.walk();
-    let mut visit = true;
-    loop {
-        if visit {
-            found.extend(occurrence(doc, cursor.node()));
-        }
-        if visit && cursor.goto_first_child() {
-            continue;
-        }
-        if cursor.goto_next_sibling() {
-            visit = true;
-        } else if cursor.goto_parent() {
-            visit = false;
-        } else {
-            return found;
-        }
-    }
+    nodes(doc).filter_map(|node| occurrence(doc, node)).collect()
 }
 
 fn occurrence(doc: &Document, node: Node) -> Option<Occurrence> {
@@ -157,13 +141,26 @@ fn bconds(doc: &Document, option: &str) -> Vec<Location> {
     found
 }
 
-/// A macro rpm defines from a tag of the preamble.
+/// A macro rpm defines from a tag of the preamble, or the tag itself.
+#[derive(PartialEq)]
 enum TagMacro {
     /// Like `%{version}` from `Version:`; the uppercase ones, like
     /// `%{VERSION}`, come from the main package only.
     Named { tag: String, main: bool },
     /// Like `%{SOURCE1}` or `%{S:1}` from `Source1:`.
     Numbered { patch: bool, number: u32 },
+}
+
+impl TagMacro {
+    /// Whether rpm defines this macro from `tag`.
+    fn comes_from(&self, tag: &TagMacro) -> bool {
+        match (self, tag) {
+            (Self::Named { tag: a, main }, Self::Named { tag: b, main: in_main }) => {
+                a == b && (*in_main || !main)
+            }
+            _ => self == tag,
+        }
+    }
 }
 
 fn tag_macro(name: &str) -> Option<TagMacro> {
@@ -178,99 +175,168 @@ fn tag_macro(name: &str) -> Option<TagMacro> {
     .then(|| TagMacro::Named { main: name != tag, tag })
 }
 
-/// The tag macro at `offset`: a macro name, or the `SOURCE1` of
-/// `%{SOURCE1}` and the `S:` of `%{S:1}`, which are no macro names.
-fn tag_macro_at(doc: &Document, offset: usize) -> Option<TagMacro> {
-    if let Some(o) = occurrences(doc).into_iter().find(|o| o.bytes.contains(&offset)) {
-        return tag_macro(&o.name);
+/// The nodes of the document, in document order.
+fn nodes(doc: &Document) -> impl Iterator<Item = Node<'_>> {
+    let mut cursor = doc.tree.walk();
+    let mut next = Some(cursor.node());
+    std::iter::from_fn(move || {
+        let node = next?;
+        let mut moved = cursor.goto_first_child() || cursor.goto_next_sibling();
+        while !moved && cursor.goto_parent() {
+            moved = cursor.goto_next_sibling();
+        }
+        next = moved.then(|| cursor.node());
+        Some(node)
+    })
+}
+
+/// The uses of the tags, with their place: the macros rpm defines from them, the patches that
+/// `%patch` applies, and the sources that `%setup` unpacks with `-a` and `-b`.
+fn tag_uses(doc: &Document) -> Vec<(TagMacro, Range<usize>)> {
+    let mut found = Vec::new();
+    for node in nodes(doc) {
+        match node.kind() {
+            "macro_source" | "macro_patch" => found.extend(numbered_use(doc, node)),
+            "patch_macro" => {
+                let numbers = crate::checks::applied_by(doc.node_text(node)).into_iter();
+                found.extend(numbers.map(|(number, bytes)| {
+                    let start = node.start_byte();
+                    (
+                        TagMacro::Numbered { patch: true, number },
+                        start + bytes.start..start + bytes.end,
+                    )
+                }));
+            }
+            "macro_option" if node.parent().is_some_and(|n| n.kind().ends_with("setup_macro")) => {
+                let text = doc.node_text(node);
+                let number = text.strip_prefix("-a").or_else(|| text.strip_prefix("-b"));
+                if let Some(number) = number.and_then(|n| n.trim().parse().ok()) {
+                    found.push((TagMacro::Numbered { patch: false, number }, node.byte_range()));
+                }
+            }
+            _ => {
+                let used = occurrence(doc, node).filter(|o| !o.definition);
+                found.extend(used.and_then(|o| Some((tag_macro(&o.name)?, o.bytes))));
+            }
+        }
     }
-    let mut node = doc.tree.root_node().descendant_for_byte_range(offset, offset)?;
-    while !matches!(node.kind(), "macro_source" | "macro_patch") {
-        node = node.parent()?;
-    }
+    found
+}
+
+/// The `SOURCE1` of `%{SOURCE1}`, or the `S:1` of `%{S:1}`, which are no macro names.
+fn numbered_use(doc: &Document, node: Node) -> Option<(TagMacro, Range<usize>)> {
     let text = doc.node_text(node);
     if !text.ends_with(':') {
-        return tag_macro(text);
+        return Some((tag_macro(text)?, node.byte_range()));
     }
     let mut expansion = node.parent()?;
     while expansion.kind() != "macro_expansion" {
         expansion = expansion.parent()?;
     }
-    let number = doc.node_text(expansion.child_by_field_name("argument")?).trim().parse().ok()?;
-    Some(TagMacro::Numbered { patch: node.kind() == "macro_patch", number })
+    let argument = expansion.child_by_field_name("argument")?;
+    let number = doc.node_text(argument).trim().parse().ok()?;
+    let patch = node.kind() == "macro_patch";
+    Some((TagMacro::Numbered { patch, number }, node.start_byte()..argument.end_byte()))
+}
+
+/// The tags rpm defines macros from, with the place of their name, like `Version:`.
+fn macro_tags(doc: &Document) -> Vec<(TagMacro, Range<usize>)> {
+    let numbered = crate::checks::tags(doc).into_iter().filter_map(|t| {
+        let tag = TagMacro::Numbered { patch: t.patch, number: t.number? };
+        Some((tag, t.node.named_child(0)?.byte_range()))
+    });
+    let named = nodes(doc).filter_map(|node| {
+        let main = node.kind() == "preamble_tag";
+        let name = node.named_child(0).filter(|_| main || node.kind() == "package_tag")?;
+        let tag = doc.node_text(name).trim_end_matches(':').to_lowercase();
+        crate::links::TAG_MACROS
+            .contains(&tag.as_str())
+            .then(|| (TagMacro::Named { tag, main }, name.byte_range()))
+    });
+    numbered.chain(named).collect()
+}
+
+/// The line of the tag whose name is at `name`.
+fn tag_line(doc: &Document, name: &Range<usize>) -> lsp_types::Range {
+    let mut range = doc.range(name.clone());
+    let line = doc.line(range.end.line as usize);
+    range.end.character = line.encode_utf16().count() as u32;
+    range
+}
+
+/// The one of `uses` at `offset`, which may be right after it.
+fn tag_use_at(uses: &[(TagMacro, Range<usize>)], offset: usize) -> Option<&TagMacro> {
+    let mut found = uses.iter().filter(|(_, b)| b.start <= offset && offset <= b.end);
+    // The last one is the one that starts there, when two of them touch.
+    found.next_back().map(|(used, _)| used)
 }
 
 /// The lines of the tags rpm defines the macro at `position` from, like
 /// `Version:` for `%{version}`, and `Source1:` for `%{SOURCE1}`.
 pub fn tags(doc: &Document, position: Position) -> Vec<lsp_types::Range> {
+    let uses = tag_uses(doc);
+    let Some(target) = tag_use_at(&uses, doc.offset(position)) else { return Vec::new() };
+    macro_tags(doc)
+        .iter()
+        .filter(|(tag, _)| target.comes_from(tag))
+        .map(|(_, name)| tag_line(doc, name))
+        .collect()
+}
+
+/// The definitions of the macro at `position`, and its uses. Without a `%define`, they are the tags
+/// rpm defines it from, and the uses of these tags. The position may also be on the line of a tag.
+fn places(doc: &Document, position: Position) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let offset = doc.offset(position);
-    // The cursor may sit right after the name.
-    let Some(target) =
-        tag_macro_at(doc, offset).or_else(|| tag_macro_at(doc, offset.checked_sub(1)?))
-    else {
-        return Vec::new();
-    };
-    match target {
-        TagMacro::Numbered { patch, number } => crate::checks::tags(doc)
+    let all = occurrences(doc);
+    let target = all
+        .iter()
+        .find(|o| o.bytes.start <= offset && offset <= o.bytes.end)
+        .map(|o| o.name.clone());
+    let (definitions, uses): (Vec<Occurrence>, Vec<Occurrence>) =
+        all.into_iter().filter(|o| target.as_ref() == Some(&o.name)).partition(|o| o.definition);
+    let tag_uses = tag_uses(doc);
+    let used = tag_use_at(&tag_uses, offset);
+    if definitions.is_empty() && (target.is_none() || used.is_some()) {
+        let (tags, names): (Vec<TagMacro>, Vec<Range<usize>>) = macro_tags(doc)
             .into_iter()
-            .filter(|t| t.patch == patch && t.number == Some(number))
-            .map(|t| t.range)
-            .collect(),
-        TagMacro::Named { tag, main } => {
-            let mut found = Vec::new();
-            let mut cursor = doc.tree.walk();
-            let mut visit = true;
-            loop {
-                let node = cursor.node();
-                let kinds: &[&str] =
-                    if main { &["preamble_tag"] } else { &["preamble_tag", "package_tag"] };
-                if visit
-                    && kinds.contains(&node.kind())
-                    && let Some(name) = node.named_child(0)
-                    && doc.node_text(name).trim_end_matches(':').eq_ignore_ascii_case(&tag)
-                {
-                    let start = node.start_position();
-                    let end = node.start_byte() - start.column + doc.line(start.row).len();
-                    found.push(doc.range(node.start_byte()..end));
-                }
-                if visit && cursor.goto_first_child() {
-                    continue;
-                }
-                if cursor.goto_next_sibling() {
-                    visit = true;
-                } else if cursor.goto_parent() {
-                    visit = false;
-                } else {
-                    return found;
-                }
-            }
+            .filter(|(tag, name)| match &used {
+                Some(used) => used.comes_from(tag),
+                None => doc.position(name.start).line == position.line,
+            })
+            .unzip();
+        if !tags.is_empty() {
+            let uses = tag_uses.iter();
+            let uses = uses.filter(|(used, _)| tags.iter().any(|tag| used.comes_from(tag)));
+            return (names, uses.map(|(_, bytes)| bytes.clone()).collect());
         }
     }
+    let bytes = |found: Vec<Occurrence>| found.into_iter().map(|o| o.bytes).collect();
+    (bytes(definitions), bytes(uses))
 }
 
+/// The uses of the macro or of the tag at `position`, and its definitions with
+/// `include_declaration`, in document order.
 pub fn references(doc: &Document, position: Position, include_declaration: bool) -> Vec<Location> {
-    let Some(target) = at(doc, position) else { return Vec::new() };
-    occurrences(doc)
-        .iter()
-        .filter(|o| o.name == target.name && (include_declaration || !o.definition))
-        .map(|o| location(doc, &o.bytes))
-        .collect()
+    let (mut definitions, uses) = places(doc, position);
+    definitions.retain(|_| include_declaration);
+    let mut found = [definitions, uses].concat();
+    found.sort_by_key(|bytes| bytes.start);
+    found.iter().map(|bytes| location(doc, bytes)).collect()
 }
 
+/// The places of the macro or of the tag whose name is at `position`.
 pub fn highlights(doc: &Document, position: Position) -> Vec<DocumentHighlight> {
-    let Some(target) = at(doc, position) else { return Vec::new() };
-    occurrences(doc)
-        .iter()
-        .filter(|o| o.name == target.name)
-        .map(|o| DocumentHighlight {
-            range: doc.range(o.bytes.clone()),
-            kind: Some(if o.definition {
-                DocumentHighlightKind::WRITE
-            } else {
-                DocumentHighlightKind::READ
-            }),
-        })
-        .collect()
+    let (definitions, uses) = places(doc, position);
+    let offset = doc.offset(position);
+    if !definitions.iter().chain(&uses).any(|b| b.start <= offset && offset <= b.end) {
+        return Vec::new();
+    }
+    let highlight = |bytes: &Range<usize>, kind| DocumentHighlight {
+        range: doc.range(bytes.clone()),
+        kind: Some(kind),
+    };
+    let writes = definitions.iter().map(|b| highlight(b, DocumentHighlightKind::WRITE));
+    writes.chain(uses.iter().map(|b| highlight(b, DocumentHighlightKind::READ))).collect()
 }
 
 /// Only macros defined in the document can be renamed: renaming a use of a
@@ -428,6 +494,69 @@ echo %{version} %{VERSION} %{SOURCE3} %SOURCE0 %{S:3} %{P:1} %{PATCH1} %{other}
         let d = doc("Vendor: Example <a@example.com>\nVersion: 1\n%prep\necho %{version}\n");
         assert!(!d.tree.root_node().has_error());
         assert_eq!(tags(&d, Position::new(3, 9))[0].start.line, 1);
+    }
+
+    #[test]
+    fn tags_have_the_uses_of_their_macros_as_references() {
+        let d = doc("\
+Name: foo
+Version: 1.0
+Release: 3%{?dist}
+Source0: %{name}-%{version}.tgz
+Source01: b.tgz
+Patch0001: fix.patch
+Patch2: other.patch
+%package libs
+Version: 2.0
+%prep
+%setup -q -a 1
+%autosetup -N -b1
+%patch1 -p1
+%patch -P 1 -P2 -p1
+%{S:1} %{SOURCE1} %SOURCE1 %{?SOURCE1} %{P:1} %{PATCH1}
+%if \"%{release}\" == \"3\"
+%endif
+echo %{VERSION} %{lua: print(rpm.expand(\"%{version}\"))} %RELEASE
+");
+        let found = |line, character, declaration| -> Vec<(u32, String)> {
+            references(&d, Position::new(line, character), declaration)
+                .iter()
+                .map(|l| {
+                    (
+                        l.range.start.line,
+                        d.text[d.offset(l.range.start)..d.offset(l.range.end)].to_string(),
+                    )
+                })
+                .collect()
+        };
+        let owned = |found: &[(u32, &str)]| -> Vec<(u32, String)> {
+            found.iter().map(|(line, text)| (*line, text.to_string())).collect()
+        };
+        let release = [(2, "Release:"), (15, "release"), (17, "RELEASE")];
+        assert_eq!(found(2, 3, true), owned(&release));
+        assert_eq!(found(2, 3, false), owned(&release[1..]));
+        // From its value and from its uses too, but not from a macro in the value.
+        assert_eq!(found(2, 9, true), owned(&release));
+        assert_eq!(found(15, 9, true), owned(&release));
+        assert_eq!(found(2, 14, true), owned(&[(2, "dist")]));
+        // %{VERSION} is the one of the main package.
+        assert_eq!(found(1, 0, false), owned(&[(3, "version"), (17, "VERSION"), (17, "version")]));
+        assert_eq!(found(8, 0, false), owned(&[(3, "version"), (17, "version")]));
+        let source = [(4, "Source01:"), (10, "-a 1"), (11, "-b1"), (14, "S:1"), (14, "SOURCE1")];
+        let source = [&source[..], &[(14, "SOURCE1"), (14, "SOURCE1")]].concat();
+        assert_eq!(found(4, 0, true), owned(&source));
+        let patch = [(12, "patch1"), (13, "1"), (14, "P:1"), (14, "PATCH1")];
+        assert_eq!(found(5, 0, false), owned(&patch));
+        // %patch leads to the tag.
+        for (line, character) in [(12, 4), (13, 10)] {
+            assert_eq!(tags(&d, Position::new(line, character))[0].start.line, 5);
+        }
+        // Only the name of a tag highlights its uses.
+        assert_eq!(highlights(&d, Position::new(2, 3)).len(), 3);
+        assert!(highlights(&d, Position::new(2, 9)).is_empty());
+        // A %define hides the tag.
+        let d = doc("%global version 1\nVersion: %{version}\n");
+        assert_eq!(references(&d, Position::new(1, 12), true).len(), 2);
     }
 
     #[test]

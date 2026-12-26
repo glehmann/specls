@@ -64,13 +64,14 @@ resolves them from the one-line definitions and the tags of the spec, without ru
 ## Navigation and rename
 
 - **Go to definition** on a macro leads to its definition in the spec or in rpm's macro files. On the macros that rpm
-  defines from tags, like `%{version}`, `%{SOURCE1}` or `%{S:1}`, it leads to their tags. On a build option, like the
-  `x` of `%{with x}`, or on the `%{with_x}` it defines, it leads to its `%bcond` line.
+  defines from tags, like `%{version}`, `%{SOURCE1}` or `%{S:1}`, and on the number of `%patch -P 1`, it leads to their
+  tags. On a build option, like the `x` of `%{with x}`, or on the `%{with_x}` it defines, it leads to its `%bcond` line.
 - **rpm's macro files**, like `/usr/lib/rpm/macros` or `macros.d/macros.*`, have go to definition and hover on their
   macros, to follow a definition from file to file, an outline of the macros they define, and semantic tokens. specls
   recognizes them by their name, `macros`, `macros.*` or `.rpmmacros`, and lints only the specs.
 - **References and highlights** find every way a macro is written: `%name`, `%{name}`, `%{?name}`, `%{!?name:…}`, and in
-  conditions.
+  conditions. On a tag, like `Release:`, they find the uses of its macro, `%{release}`. On `Source1:` and `Patch1:`,
+  they also find `%{S:1}`, `%setup -a 1` and `%patch -P 1`.
 - **Rename** works on the macros the spec defines.
 - **Subpackage rename** renames a `%package` with its `%description`, `%files`, scriptlets and triggers, in their short
   form or with `-n`. It also renames the dependencies of the spec on it, and keeps their macros, like `%{name}-libs`.

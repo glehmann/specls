@@ -356,7 +356,7 @@ fn unapplied(doc: &Document, tags: &[Tag]) -> Vec<Diagnostic> {
     loop {
         let node = cursor.node();
         if visit && node.kind() == "patch_macro" {
-            applied.extend(applied_by(doc.node_text(node)));
+            applied.extend(applied_by(doc.node_text(node)).into_iter().map(|(n, _)| n));
         }
         if visit && cursor.goto_first_child() {
             continue;
@@ -385,16 +385,17 @@ fn unapplied(doc: &Document, tags: &[Tag]) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// The patches a `%patch` line applies: `%patchN`, `-P N`, `-PN`, and its
-/// positional numbers, or Patch0 alone, as rpm before 4.18.
-fn applied_by(line: &str) -> Vec<u32> {
+/// The patches a `%patch` line applies, with the place in the line that names them: `%patchN`,
+/// `-P N`, `-PN`, and its positional numbers, or Patch0 alone, as rpm before 4.18.
+pub fn applied_by(line: &str) -> Vec<(u32, std::ops::Range<usize>)> {
+    let named = |text: &str| {
+        let start = text.as_ptr() as usize - line.as_ptr() as usize;
+        start..start + text.len()
+    };
     let mut words = line.split_whitespace();
-    let mut numbers = Vec::new();
-    match words.next().and_then(|w| w.strip_prefix("%patch")) {
-        Some("") => {}
-        Some(n) => numbers.extend(n.parse::<u32>().ok()),
-        None => return numbers,
-    }
+    let Some(patch) = words.next().and_then(|w| w.strip_prefix('%')) else { return Vec::new() };
+    let Some(number) = patch.strip_prefix("patch") else { return Vec::new() };
+    let mut numbers: Vec<_> = number.parse().ok().map(|n| (n, named(patch))).into_iter().collect();
     let mut legacy_zero = numbers.is_empty();
     while let Some(word) = words.next() {
         let number = match word {
@@ -408,13 +409,13 @@ fn applied_by(line: &str) -> Vec<u32> {
             w if !w.starts_with('-') => Some(w),
             _ => None,
         };
-        if let Some(n) = number.and_then(|n| n.parse().ok()) {
-            numbers.push(n);
+        if let Some((n, text)) = number.and_then(|text| Some((text.parse().ok()?, text))) {
+            numbers.push((n, named(text)));
             legacy_zero = false;
         }
     }
     if legacy_zero {
-        numbers.push(0);
+        numbers.push((0, named(patch)));
     }
     numbers
 }
@@ -830,12 +831,13 @@ Name: %{srcname}
 
     #[test]
     fn patch_lines_apply_their_numbers() {
-        assert_eq!(applied_by("%patch0 -p1"), [0]);
-        assert_eq!(applied_by("%patch12 -p1 -b .x"), [12]);
-        assert_eq!(applied_by("%patch -P 3 -p 1"), [3]);
-        assert_eq!(applied_by("%patch -P3 -P4"), [3, 4]);
-        assert_eq!(applied_by("%patch 5 6 -p1"), [5, 6]);
-        assert_eq!(applied_by("%patch -p1"), [0]);
+        let numbers = |line| applied_by(line).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(numbers("%patch0 -p1"), [0]);
+        assert_eq!(numbers("%patch12 -p1 -b .x"), [12]);
+        assert_eq!(numbers("%patch -P 3 -p 1"), [3]);
+        assert_eq!(numbers("%patch -P3 -P4"), [3, 4]);
+        assert_eq!(numbers("%patch 5 6 -p1"), [5, 6]);
+        assert_eq!(numbers("%patch -p1"), [0]);
     }
 
     #[test]

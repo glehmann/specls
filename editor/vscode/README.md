@@ -74,7 +74,7 @@ Open a `.spec` file and type `%{` to see the available macros. Hover over `%{ver
 | Complete a tag, macro, package name, license or filename | Trigger Suggest | `Ctrl+Space` |
 | See a macro value, patch summary or RPM help | Show or Focus Hover | `Ctrl+K Ctrl+I` |
 | Jump to a macro definition or the spec that provides a dependency | Go to Definition | `F12` |
-| Find uses of a macro or specs that depend on a package | Go to References | `Shift+F12` |
+| Find uses of a macro or tag, or specs that depend on a package | Go to References | `Shift+F12` |
 | Follow dependencies between specs one level at a time | Peek Call Hierarchy | `Shift+Alt+H` |
 | Rename a macro or subpackage | Rename Symbol | `F2` |
 | Fix or suppress a warning, remove a duplicate or declare patches | Quick Fix… | `Ctrl+.` |
