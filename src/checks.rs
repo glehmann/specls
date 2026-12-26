@@ -1,8 +1,8 @@
 //! specls's own checks, on what the linters do not see: the syntax errors,
 //! as the spec is typed, the patch files in the spec's directory, whether
 //! the patches are applied, the macros nothing defines, those nothing uses,
-//! the dependencies no package provides, or not in the version required, and
-//! the duplicates.
+//! the dependencies no package provides, or not in the version required, the
+//! duplicates, and the lines rpm no longer needs.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -12,7 +12,7 @@ use tree_sitter::Node;
 
 use crate::document::Document;
 use crate::evr;
-use crate::{conditions, links, macros};
+use crate::{conditions, leftovers, links, macros};
 
 /// The diagnostics of specls's checks, the macros checked against those of
 /// `rpm`, when known, which also evaluate the conditions.
@@ -21,6 +21,7 @@ pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<D
     found.extend(patches(doc));
     found.extend(duplicate_numbers(doc));
     found.extend(empty_descriptions(doc));
+    found.extend(leftovers::diagnostics(doc));
     found.extend(crate::duplicates::diagnostics(doc, rpm.unwrap_or(&Default::default())));
     if let Some(rpm) = rpm {
         let known = &rpm.macros;
@@ -35,7 +36,7 @@ pub fn diagnostics(doc: &Document, rpm: Option<&crate::sysmacros::Rpm>) -> Vec<D
         // rpm doesn't read the branches the build skips.
         found.retain(|d| {
             !matches!(&d.code, Some(NumberOrString::String(code))
-                if [DUPLICATE_NUMBER, EMPTY_DESCRIPTION].contains(&code.as_str()))
+                if [DUPLICATE_NUMBER, EMPTY_DESCRIPTION, leftovers::BUILDROOT, leftovers::CLEANING, leftovers::DEFATTR].contains(&code.as_str()))
                 || !inactive
                     .iter()
                     .any(|i| i.range.start <= d.range.start && d.range.end <= i.range.end)

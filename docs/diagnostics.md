@@ -79,6 +79,9 @@ specls adds checks of its own, on what the linters don't see:
 | `no-description-tag` | A `%description` without text. rpmlint has the same check, but only for the built packages. A comment is no text, as rpm drops it. |
 | `undefined-macro` | A macro that neither the spec, its tags, rpmbuild nor rpm's macro table (`rpm --showrc`) define, like a typo in a name. |
 | `unused-macro` | A `%global` or `%define` that nothing uses. specls fades it, and a code action removes it. |
+| `unneeded-buildroot` | A `BuildRoot` tag: rpm ignores it, and sets `%{buildroot}` itself. specls fades it, and a code action removes it, like the next two. |
+| `unneeded-buildroot-cleaning` | An `rm -rf %{buildroot}` that starts `%install`: rpm empties the directory before. |
+| `unneeded-defattr` | A `%defattr(-,root,root)` or `%defattr(-,root,root,-)`, which sets the attributes that are the default ones. |
 | `duplicate-dependency` | A dependency that a tag of the same kind already gives, with the same version, which rpm merges silently. The `BuildRequires` of the subpackages are those of the whole build. |
 | `file-listed-twice` | A file that the same `%files` already lists, by its path, by a directory that holds it, or by a glob. rpmbuild warns about it at the end of the build. |
 | `duplicate-locale` | A locale that a `%lang` repeats, which rpmbuild warns about too. |
@@ -107,6 +110,9 @@ other one.
 name, like `%{forgeurl}` for `%forgemeta`, and those that start with `_`, like `%{_lto_cflags}`. It skips the whole spec
 when it has undefined macros, as their package may read the macros of the spec, and when it defines macros in other
 files or with code. Only rpm reads the macros: a tool that reads the spec itself may still use them.
+
+`unneeded-buildroot-cleaning` skips the scripts that then create the directory themselves, like with
+`mkdir %{buildroot}`. `unneeded-defattr` skips a `%defattr` that goes back to the default attributes after another one.
 
 The duplicates in the branches of a conditional that exclude each other, like `%if` and `%else`, are not duplicates.
 `file-listed-twice` expands the paths with the simple macros of the spec and those of rpm, and skips the paths with

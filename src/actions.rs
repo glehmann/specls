@@ -15,11 +15,11 @@ use lsp_types::{
 };
 
 use crate::document::Document;
-use crate::links;
+use crate::{leftovers, links};
 
 /// The actions on `range` of `doc`, the findings suppressed in `rpmlintrc` when given,
-/// and the bump of the release with `bump`. The unused macros and the
-/// duplicates are removed only when `current`, the findings of the text of
+/// and the bump of the release with `bump`. The unused macros, the
+/// duplicates and the lines rpm no longer needs are removed only when `current`, the findings of the text of
 /// `doc`, has them: the editor moves the findings it holds with the text
 /// changed since, and one could be on a line that is no duplicate anymore.
 pub fn actions(
@@ -38,7 +38,8 @@ pub fn actions(
         .iter()
         .filter_map(|d| fix(doc, d))
         .chain(removed.clone().filter_map(|d| remove_unused(doc, d)))
-        .chain(removed.filter_map(|d| remove_duplicate(doc, d)))
+        .chain(removed.clone().filter_map(|d| remove_duplicate(doc, d)))
+        .chain(removed.filter_map(|d| remove_leftover(doc, d)))
         .chain(diagnostics.iter().filter_map(|d| shellcheck_fix(doc, d, current)))
         .chain(diagnostics.iter().filter_map(|d| suppress(doc, d, rpmlintrc)))
         .map(CodeActionOrCommand::CodeAction)
@@ -174,6 +175,18 @@ fn remove_duplicate(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeActio
         return None;
     }
     remove_lines(doc, diagnostic, format!("Remove the duplicate {duplicate}"))
+}
+
+/// Remove a line that rpm no longer needs.
+fn remove_leftover(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
+    let Some(NumberOrString::String(check)) = &diagnostic.code else { return None };
+    let what = match check.as_str() {
+        leftovers::BUILDROOT => "BuildRoot",
+        leftovers::CLEANING => "cleaning of the buildroot",
+        leftovers::DEFATTR => "%defattr",
+        _ => return None,
+    };
+    remove_lines(doc, diagnostic, format!("Remove the unneeded {what}"))
 }
 
 /// The quick fix removing the lines of `diagnostic`.
@@ -581,6 +594,26 @@ mod tests {
         assert_eq!(titles(&found).filter(|t| t.starts_with("Remove the")).count(), 3);
         assert_eq!(titles(&found[1..]).filter(|t| t.starts_with("Remove the")).count(), 2);
         assert_eq!(titles(&[]).filter(|t| t.starts_with("Remove the")).count(), 0);
+    }
+
+    #[test]
+    fn leftovers_are_removed_with_their_line() {
+        let d =
+            doc("BuildRoot: /x\n%install\nrm -rf %{buildroot}\n%files\n%defattr(-,root,root)\n");
+        let edits: Vec<_> = leftovers::diagnostics(&d)
+            .iter()
+            .filter_map(|f| remove_leftover(&d, f))
+            .map(|a| (a.title, a.edit.unwrap().changes.unwrap().remove(&d.uri).unwrap()[0].range))
+            .collect();
+        let line = |n| Range::new(Position::new(n, 0), Position::new(n + 1, 0));
+        assert_eq!(
+            edits,
+            [
+                ("Remove the unneeded BuildRoot".to_string(), line(0)),
+                ("Remove the unneeded cleaning of the buildroot".to_string(), line(2)),
+                ("Remove the unneeded %defattr".to_string(), line(4)),
+            ]
+        );
     }
 
     #[test]

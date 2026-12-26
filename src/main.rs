@@ -17,6 +17,7 @@ mod hierarchy;
 mod hints;
 mod hover;
 mod keywords;
+mod leftovers;
 mod licenses;
 mod links;
 mod lint;

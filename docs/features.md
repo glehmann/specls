@@ -112,6 +112,8 @@ Other actions:
   last `Patch` tag.
 - **Remove an unused macro**: specls removes the lines of a definition that `unused-macro` reports.
 - **Remove a duplicate**: specls removes the line of a duplicate dependency or file, when the line holds nothing else.
+- **Remove an unneeded line**: specls removes a `BuildRoot` tag, the `rm -rf %{buildroot}` that starts `%install`, or a
+  `%defattr` with the default attributes.
   specls offers these removals only with the findings of the current text: they come back once the lint of a change
   ends.
 - **Add a changelog entry** at the top of `%changelog`, with today's date and rpm's `%packager`, or else git's user. The
