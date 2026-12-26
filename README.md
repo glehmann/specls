@@ -316,8 +316,8 @@ Hover over `Name:` or `%prep` to read what RPM's manual says about it. If the ma
 to download it from RPM's GitHub repository, once, to `~/.cache/specls`, or `%LOCALAPPDATA%\specls` on Windows.
 
 specls picks the manual of your version of RPM. Without RPM, as on most Macs and Windows machines, it picks RPM 6.1.0's.
-Before 4.17, RPM had no such manual, so it picks 4.17.0's. When the manual isn't your version's, hover says which one it
-is, as it may describe features that your target distribution doesn't have.
+Before 4.18.2, RPM had no such manual, or an incomplete one, so it picks 4.18.2's. When the manual isn't your version's,
+hover says which one it is, as it may describe features that your target distribution doesn't have.
 
 To avoid the download, pass your own copy with `--spec-doc FILE`.
 

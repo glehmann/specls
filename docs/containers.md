@@ -80,8 +80,7 @@ project. Outside a container, specls runs no code of the specs by default, unles
 - When the repositories of `IMAGE` don't have rpmlint, like those of XCP-ng 8.3, specls runs without linter, unless
   `IMAGE` has it.
 - The packages of the repositories come from dnf or yum: with zypper, there are none.
-- rpm has this manual since 4.17. With an older one, like those of EL9 and XCP-ng 8.3, the hover shows the manual of
-  4.17.0, and says so.
+- With an rpm older than 4.18.2, like those of EL9 and XCP-ng 8.3, the hover shows the manual of 4.18.2, and says so.
 - On Windows, specls doesn't mount the network paths, like those of WSL, `\\wsl.localhost\`: run specls in WSL for
   them.
 

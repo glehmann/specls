@@ -207,7 +207,7 @@ def check(distro, specls, tmp):
                     server.receive(1)
                 except queue.Empty:
                     pass
-            params["position"] = {"line": 0, "character": 1}
+            params["position"] = {"line": SPEC.splitlines().index("%setup -q"), "character": 1}
             manual = json.dumps(server.request("textDocument/hover", params, 10))
             server.request("shutdown", None, 10)
             server.send(method="exit")
@@ -217,7 +217,7 @@ def check(distro, specls, tmp):
             server.process.kill()
     if "rpm expands" not in json.dumps(hover):
         wrong.append("rpm doesn't expand the macros")
-    if "**Name**" not in manual:
+    if "**%setup**" not in manual:
         wrong.append("no manual of rpm")
 
     derived = podman("images", "--filter", "label=specls.base", "--format", "{{.ID}}")

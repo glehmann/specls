@@ -26,8 +26,9 @@ pub const MANUAL_DIR: &str = "/usr/local/share/specls";
 /// `docs/manual/spec.md`.
 pub const MANUAL_URL: &str = "https://raw.githubusercontent.com/rpm-software-management/rpm/rpm-";
 
-/// The first release of rpm with this manual, for the older ones.
-pub const FIRST_MANUAL: &str = "4.17.0";
+/// The manual of the older releases, which have none, or that of 4.17, without `%defattr`, `%setup`
+/// nor `%package`.
+pub const FIRST_MANUAL: &str = "4.18.2";
 
 /// The release whose manual is used without rpm, or when the one of its version is not found. The
 /// next releases may only have a redirection to a man page.
@@ -291,8 +292,8 @@ A license file.
 
     #[test]
     fn the_manual_is_the_closest_to_the_version_of_rpm() {
-        assert_eq!(releases(Some("4.11.3")), ["4.17.0"]);
-        assert_eq!(releases(Some("4.16.1.3")), ["4.17.0"]);
+        assert_eq!(releases(Some("4.11.3")), ["4.18.2"]);
+        assert_eq!(releases(Some("4.17.1")), ["4.18.2"]);
         assert_eq!(releases(Some("4.20.1")), ["4.20.1", "6.1.0"]);
         assert_eq!(releases(None), ["6.1.0"]);
     }

@@ -81,7 +81,7 @@ fn manual() -> String {
     format!(
         "\
 grep -qs '^#' {paths} || {{ mkdir -p {MANUAL_DIR}; v=$(rpm --version); v=${{v##* }}; \
-  case $v in 4.?|4.?.*|4.1[0-6]*) set {FIRST_MANUAL};; *) set $v {LAST_MANUAL};; esac; \
+  case $v in 4.?|4.?.*|4.1[0-8]*) set {FIRST_MANUAL};; *) set $v {LAST_MANUAL};; esac; \
   for v; do f={MANUAL_DIR}/spec-$v.md; u={MANUAL_URL}$v-release/docs/manual/spec.md; \
     {{ curl -sSfL -o $f $u || wget -q -O $f $u; }} && grep -q '^#' $f && break; rm -f $f; done; true; }}",
         paths = MANUAL_PATHS.join(" "),
