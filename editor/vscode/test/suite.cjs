@@ -2,10 +2,14 @@
 const assert = require("assert");
 const vscode = require("vscode");
 
-/** The first truthy result of `f`, tried again until the server answers. */
+/** The first truthy result of `f`, tried again until the server answers. VS Code cancels a request when the server restarts. */
 async function until(f) {
   for (let i = 0; i < 200; i++) {
-    const result = await f();
+    const result = await Promise.resolve(f()).catch((e) => {
+      if (e.name !== "Canceled") {
+        throw e;
+      }
+    });
     if (result) {
       return result;
     }
@@ -101,9 +105,9 @@ exports.run = async () => {
   // a setting, turned into an option of the server, which restarts
   const bumps = async () => {
     const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, new vscode.Range(2, 0, 2, 0));
-    return (actions ?? []).filter((a) => a.title.startsWith("Bump the release"));
+    return (actions ?? []).filter((a) => a.title.startsWith("Bump the release")).length;
   };
-  assert.ok((await until(bumps)).length);
+  await until(bumps);
   await vscode.workspace.getConfiguration("specls").update("bumpRelease", false, vscode.ConfigurationTarget.Workspace);
-  await until(async () => (await semanticTokens(uri)) && (await bumps()).length === 0);
+  await until(async () => (await semanticTokens(uri)) && (await bumps()) === 0);
 };
