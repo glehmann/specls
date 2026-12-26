@@ -298,7 +298,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
 | `--rpmlint-config PATH` | Add a linter configuration file, or a directory of `*.toml` files. |
 | `--rpmlintrc-dir DIR` | Load `DIR/<package>.rpmlintrc` after the filters in the spec's directory. |
 | `--macro-cache DIR` | Copy RPM macro files to `DIR` so your editor can open them with Go to Definition. |
-| `--spec-doc FILE` | Use `FILE` for hover help if RPM's `spec.md` isn't installed. |
+| `--spec-doc FILE` | Use `FILE`, a copy of RPM's `spec.md`, for hover help. By default, specls uses [RPM's manual](#rpms-manual). |
 | `--version` | Print the specls version and exit. |
 
 By default, specls asks RPM to expand macros if you're in a container or using rpmlint or rpmcrab.
@@ -309,6 +309,17 @@ By default, specls queries the DNF or YUM cache once, without refreshing it. To 
 `%{name}<tab>%{evr}<tab>%{summary}<tab>%{provides}\n`. Replace each `<tab>` with a literal tab because DNF5 doesn't
 interpret `\t`. Don't pass `--latest-limit`: specls needs all the versions to check dependencies like `cmake < 4`.
 specls reloads the file when it changes.
+
+### RPM's manual
+
+Hover over `Name:` or `%prep` to read what RPM's manual says about it. If the manual isn't installed, specls uses `curl`
+to download it from RPM's GitHub repository, once, to `~/.cache/specls`, or `%LOCALAPPDATA%\specls` on Windows.
+
+specls picks the manual of your version of RPM. Without RPM, as on most Macs and Windows machines, it picks RPM 6.1.0's.
+Before 4.17, RPM had no such manual, so it picks 4.17.0's. When the manual isn't your version's, hover says which one it
+is, as it may describe features that your target distribution doesn't have.
+
+To avoid the download, pass your own copy with `--spec-doc FILE`.
 
 With `--rpmlintrc-dir`, specls takes the package name from the directory containing the spec. For example, if you
 suppress a warning in `foo/foo.spec`, specls writes the filter to `DIR/foo.rpmlintrc`.

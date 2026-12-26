@@ -31,6 +31,9 @@ shellcheck release from GitHub, on x86_64 and aarch64, and checks its checksum. 
 The specls of the container is the static binary of the releases. When yours is another one, on macOS, on Windows or from
 the package of a distribution, specls downloads the one of the same version from GitHub, on x86_64 and aarch64.
 
+rpm's manual comes from the rpm package with dnf. When the image still has none, like those of openSUSE, EL9 and XCP-ng
+8.3, specls downloads the one of the closest version of rpm from GitHub.
+
 ## EPEL and CRB
 
 The images of AlmaLinux, Rocky Linux and CentOS Stream don't enable EPEL, nor all of them CRB, the repositories of many
@@ -77,7 +80,8 @@ project. Outside a container, specls runs no code of the specs by default, unles
 - When the repositories of `IMAGE` don't have rpmlint, like those of XCP-ng 8.3, specls runs without linter, unless
   `IMAGE` has it.
 - The packages of the repositories come from dnf or yum: with zypper, there are none.
-- When `IMAGE` doesn't have rpm's manual, `--spec-doc` gives it from the host.
+- rpm has this manual since 4.17. With an older one, like those of EL9 and XCP-ng 8.3, the hover shows the manual of
+  4.17.0, and says so.
 - On Windows, specls doesn't mount the network paths, like those of WSL, `\\wsl.localhost\`: run specls in WSL for
   them.
 

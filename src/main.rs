@@ -34,8 +34,8 @@ mod workspace;
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
 use anyhow::{Result, anyhow, bail};
@@ -91,9 +91,9 @@ const USAGE: &str = "usage: specls [--macro-cache DIR] [--spec-doc FILE]
                      to DIR, at their full path: when specls runs in a
                      container, DIR is a directory shared with the host at
                      the same path, so the editor can open them
-  --spec-doc FILE    rpm's spec manual (spec.md) for hover, when it is not
-                     installed, as in containers installed without
-                     documentation
+  --spec-doc FILE    rpm's spec manual (spec.md) for hover; by default, the
+                     installed one, else the one of the closest version of
+                     rpm, downloaded once from GitHub with curl
   --linter rpmlint|rpmcrab|none
                      the linter: by default, none outside a container, with
                      which no linter runs, and rpmlint in a container;
@@ -526,7 +526,8 @@ struct Server {
     macro_cache: Option<PathBuf>,
     /// Loaded on the first lookup of a macro the spec does not define.
     system_macros: Option<SystemMacros>,
-    manual: Option<Manual>,
+    /// Set later when it is downloaded.
+    manual: Arc<OnceLock<Manual>>,
     /// Whether to offer the bump of the release.
     bump: bool,
     /// The packages of the repositories, loaded on the first dependency,
@@ -552,6 +553,19 @@ struct Server {
     advise: bool,
 }
 
+/// rpm's manual, at `path` or installed. Without `path`, a thread downloads it when it is not
+/// installed.
+fn manual(path: Option<&Path>) -> Arc<OnceLock<Manual>> {
+    let manual = Arc::new(OnceLock::new());
+    if let Some(found) = Manual::load(path) {
+        let _ = manual.set(found);
+    } else if path.is_none() {
+        let manual = manual.clone();
+        thread::spawn(move || Manual::download().map(|found| manual.set(found)));
+    }
+    manual
+}
+
 impl Server {
     fn new(
         jobs: mpsc::Sender<Job>,
@@ -570,7 +584,7 @@ impl Server {
             jobs,
             macro_cache: options.macro_cache,
             system_macros: None,
-            manual: Manual::load(options.spec_doc.as_deref()),
+            manual: manual(options.spec_doc.as_deref()),
             bump: !options.no_bump,
             repos,
             lint_config,
@@ -625,8 +639,11 @@ impl Server {
         );
         let mut range = None;
         if let Some((key, keyword)) = hover::keyword_at(doc, doc.offset(position)) {
-            if let Some(text) = self.manual.as_ref().and_then(|m| m.get(&key)) {
+            if let Some(text) = self.manual.get().and_then(|m| m.get(&key)) {
                 parts.push(text.to_string());
+                if let Some(version) = self.manual.get().and_then(|m| m.version.as_ref()) {
+                    parts.push(format!("*From the manual of rpm {version}.*"));
+                }
                 range = Some(keyword);
             }
         } else if let Some(name) = macros::name_at(doc, position) {
@@ -879,7 +896,7 @@ impl Server {
         } else {
             options::definition_spec(name, &local)
         };
-        let documented = options::documented(self.manual.as_ref(), name);
+        let documented = options::documented(self.manual.get(), name);
         Ok(spec.map(|spec| options::parse(&spec, &documented)))
     }
 
@@ -1091,7 +1108,7 @@ impl Server {
                 }
                 let system = s.system_macros.as_ref();
                 let doc = s.doc(&p.text_document.uri)?;
-                let items = completion::complete(doc, p.position, s.manual.as_ref(), || {
+                let items = completion::complete(doc, p.position, s.manual.get(), || {
                     system.map(SystemMacros::names).unwrap_or_default()
                 });
                 Ok(Some(CompletionResponse::Array(items)))

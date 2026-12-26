@@ -1,21 +1,44 @@
 //! Hover: rpm's manual for tags, sections and directives, macro definitions,
 //! and the explanation of the diagnostics.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use lsp_types::Range;
 use tree_sitter::Node;
 
 use crate::document::Document;
+use crate::{container, evr};
 
-/// Where rpm installs its spec manual.
-const MANUAL_PATHS: &[&str] = &["/usr/share/doc/rpm/spec.md", "/usr/share/doc/rpm/manual/spec.md"];
+/// Where rpm installs its spec manual. The second one is that of openSUSE.
+pub const MANUAL_PATHS: &[&str] = &[
+    "/usr/share/doc/rpm/spec.md",
+    "/usr/share/doc/packages/rpm/spec.md",
+    "/usr/share/doc/rpm/manual/spec.md",
+];
+
+/// Where the images of `--container` have the manual they download, as `spec-VERSION.md`.
+pub const MANUAL_DIR: &str = "/usr/local/share/specls";
+
+/// The manual of an rpm release is at this address, followed by `VERSION-release/` and
+/// `docs/manual/spec.md`.
+pub const MANUAL_URL: &str = "https://raw.githubusercontent.com/rpm-software-management/rpm/rpm-";
+
+/// The first release of rpm with this manual, for the older ones.
+pub const FIRST_MANUAL: &str = "4.17.0";
+
+/// The release whose manual is used without rpm, or when the one of its version is not found. The
+/// next releases may only have a redirection to a man page.
+pub const LAST_MANUAL: &str = "6.1.0";
 
 /// rpm's spec file manual (`spec.md`), by heading.
 pub struct Manual {
     /// Lowercase key → the heading and its text, as Markdown.
     entries: HashMap<String, String>,
+    /// The version of rpm it describes, when it is not the one of this system.
+    pub version: Option<String>,
 }
 
 impl Manual {
@@ -26,7 +49,49 @@ impl Manual {
             Some(path) => vec![path.to_path_buf()],
             None => MANUAL_PATHS.iter().map(PathBuf::from).collect(),
         };
-        paths.iter().find_map(|p| std::fs::read_to_string(p).ok()).map(|text| Self::parse(&text))
+        paths.iter().find_map(|path| Self::read(path))
+    }
+
+    /// The manual in the file `path`, but not the redirection that later releases may have there.
+    fn read(path: &Path) -> Option<Self> {
+        let manual = Self::parse(&std::fs::read_to_string(path).ok()?);
+        (!manual.entries.is_empty()).then_some(manual)
+    }
+
+    /// The manual closest to the version of rpm, from the image of `--container`, from the cache,
+    /// or else downloaded with curl to the cache. One of another version in the cache doesn't
+    /// prevent the download of a closer one.
+    pub fn download() -> Option<Self> {
+        let rpm = Command::new("rpm").arg("--version").output().ok().and_then(|output| {
+            String::from_utf8_lossy(&output.stdout).split_whitespace().last().map(String::from)
+        });
+        let cache = container::cache_dir().ok();
+        let dirs = [Some(PathBuf::from(MANUAL_DIR)), cache.clone()];
+        let (release, manual) = releases(rpm.as_deref()).into_iter().find_map(|release| {
+            let name = format!("spec-{release}.md");
+            let stored = dirs.iter().flatten().find_map(|dir| Self::read(&dir.join(&name)));
+            Some((release, stored.or_else(|| Self::fetch(release, &cache.as_ref()?.join(&name)))?))
+        })?;
+        let version = (rpm.as_deref() != Some(release)).then(|| release.to_string());
+        Some(Self { version, ..manual })
+    }
+
+    /// Downloads the manual of `release` to `path`.
+    fn fetch(release: &str, path: &Path) -> Option<Self> {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        // Another specls may download it too.
+        let partial = path.with_extension(format!("{}.partial", std::process::id()));
+        let url = format!("{MANUAL_URL}{release}-release/docs/manual/spec.md");
+        let mut curl = Command::new("curl");
+        curl.args(["-sSfL", "--max-time", "30", "-o"]).arg(&partial).arg(url);
+        let downloaded = curl.output().is_ok_and(|output| output.status.success());
+        let manual = downloaded.then(|| Self::read(&partial)).flatten();
+        // Without a manual, it is what is left of the download.
+        let _ = match manual {
+            Some(_) => std::fs::rename(partial, path),
+            None => std::fs::remove_file(partial),
+        };
+        manual
     }
 
     /// Index the text under each heading by the heading's first word (`Name`,
@@ -61,11 +126,20 @@ impl Manual {
             }
         }
         flush(&mut headings, &mut body);
-        Self { entries }
+        Self { entries, version: None }
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
         self.entries.get(&key.to_lowercase()).map(String::as_str)
+    }
+}
+
+/// The releases whose manual suits the version `rpm`, the best one first.
+fn releases(rpm: Option<&str>) -> Vec<&str> {
+    match rpm {
+        Some(rpm) if evr::compare(rpm, FIRST_MANUAL) == Ordering::Less => vec![FIRST_MANUAL],
+        Some(rpm) => vec![rpm, LAST_MANUAL],
+        None => vec![LAST_MANUAL],
     }
 }
 
@@ -206,6 +280,24 @@ A license file.
         assert!(manual.get("%license").unwrap().starts_with("**%license**"));
         assert!(manual.get("basic scriptlets").is_some());
         assert!(manual.get("conditionals").is_some());
+    }
+
+    #[test]
+    fn the_manual_is_the_closest_to_the_version_of_rpm() {
+        assert_eq!(releases(Some("4.11.3")), ["4.17.0"]);
+        assert_eq!(releases(Some("4.16.1.3")), ["4.17.0"]);
+        assert_eq!(releases(Some("4.20.1")), ["4.20.1", "6.1.0"]);
+        assert_eq!(releases(None), ["6.1.0"]);
+    }
+
+    #[test]
+    fn a_redirection_is_no_manual() {
+        let path = std::env::temp_dir().join(format!("specls-manual-{}.md", std::process::id()));
+        std::fs::write(&path, "---\nredirect_to: ../man/rpm-spec.5\n---\n").unwrap();
+        assert!(Manual::load(Some(&path)).is_none());
+        std::fs::write(&path, MANUAL).unwrap();
+        assert!(Manual::load(Some(&path)).is_some());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

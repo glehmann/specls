@@ -41,6 +41,8 @@ impl Server {
 
     fn spawn(root: Value, command: &mut Command) -> Self {
         let mut child = command
+            // A file without manual, for specls not to download one.
+            .args(["--spec-doc", "none"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

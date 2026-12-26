@@ -14,6 +14,8 @@ use anyhow::{Context, Result, bail};
 use lsp_server::{Message, Notification, Request, Response};
 use serde_json::{Value, json};
 
+use crate::hover::{FIRST_MANUAL, LAST_MANUAL, MANUAL_DIR, MANUAL_PATHS, MANUAL_URL};
+
 /// Installs what the image lacks, with the package manager it has, and fills its cache. `$need`
 /// lists the packages to install, when the image lacks them: the linter, ShellCheck but with
 /// --no-shellcheck, and rpm-build for rpmspec. They are installed one by one, for one missing in the
@@ -72,6 +74,19 @@ elif command -v zypper >/dev/null; then for p in $need; do zypper -n install $p 
     | cut -d '|' -f 2 | grep -- '-macros *$') || true; } \
   && macros && zypper -n refresh; \
 fi";
+
+/// Downloads the manual of rpm closest to the version of the image, as `Manual::download()` does,
+/// when the image has none: with zypper, or an rpm older than its manual.
+fn manual() -> String {
+    format!(
+        "\
+grep -qs '^#' {paths} || {{ mkdir -p {MANUAL_DIR}; v=$(rpm --version); v=${{v##* }}; \
+  case $v in 4.?|4.?.*|4.1[0-6]*) set {FIRST_MANUAL};; *) set $v {LAST_MANUAL};; esac; \
+  for v; do f={MANUAL_DIR}/spec-$v.md; u={MANUAL_URL}$v-release/docs/manual/spec.md; \
+    {{ curl -sSfL -o $f $u || wget -q -O $f $u; }} && grep -q '^#' $f && break; rm -f $f; done; true; }}",
+        paths = MANUAL_PATHS.join(" "),
+    )
+}
 
 /// Installs the binary of the release of this version for Linux, when this specls can't run in the
 /// container: on macOS and Windows, or when it is not static.
@@ -290,7 +305,8 @@ fn derived_image(
         labels.push("label=specls.shellcheck=true".into());
         label.push_str(" specls.shellcheck=true");
     }
-    let mut containerfile = format!("FROM {image}\nLABEL {label}\nRUN need={need}; {SETUP}\n");
+    let mut containerfile =
+        format!("FROM {image}\nLABEL {label}\nRUN need={need}; {SETUP}\nRUN {}\n", manual());
     if shellcheck {
         containerfile.push_str(&format!("RUN {SHELLCHECK}\n"));
     }
