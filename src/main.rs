@@ -16,6 +16,7 @@ mod expand;
 mod hierarchy;
 mod hints;
 mod hover;
+mod keywords;
 mod links;
 mod lint;
 mod macros;
@@ -639,9 +640,9 @@ impl Server {
         );
         let mut range = None;
         if let Some((key, keyword)) = hover::keyword_at(doc, doc.offset(position)) {
-            if let Some(text) = self.manual.get().and_then(|m| m.get(&key)) {
-                parts.push(text.to_string());
-                if let Some(version) = self.manual.get().and_then(|m| m.version.as_ref()) {
+            if let Some((text, version)) = hover::describe(self.manual.get(), &key) {
+                parts.push(text);
+                if let Some(version) = version {
                     parts.push(format!("*From the manual of rpm {version}.*"));
                 }
                 range = Some(keyword);

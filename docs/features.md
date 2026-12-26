@@ -31,8 +31,11 @@ Hover shows:
 - the linter's explanation of the findings on the line (`--explain`);
 - the patches that a `Patch` tag, a `%patch` line or `%{PATCHn}` names: their subject, author and date, and the lines
   they change in each file, like git's diffstat;
-- rpm's manual (`spec.md`) for the tags, sections, scriptlets, conditionals and `%files` directives. When it is not
-  installed, [specls downloads it](../README.md#rpms-manual);
+- rpm's manual (`spec.md`) for the tags, sections, conditionals and `%files` directives. When it is not installed,
+  [specls downloads it](../README.md#rpms-manual);
+- built-in descriptions and examples for keywords the manual skips or only lists. These include `%global`, `%define`,
+  `%undefine`, `%autosetup`, `%autopatch`, `%files`, `%changelog`, scriptlets like `%post`, triggers and the `%files`
+  directives `%exclude`, `%lang` and `%docdir`;
 - the value of a macro, when the spec's simple macros resolve it, then its definition. The definition comes from the
   spec, its tag, or rpm's macro files, with the file it is in;
 - what rpm expands a macro to, at its place in the spec. specls runs `rpmspec -P` on the buffer, with the macro echoed

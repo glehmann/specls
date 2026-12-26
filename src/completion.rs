@@ -7,7 +7,7 @@ use lsp_types::{
 };
 
 use crate::document::Document;
-use crate::hover::{Manual, manual_key};
+use crate::hover::{self, Manual, manual_key};
 use crate::macros;
 use crate::packages::Built;
 use crate::repos::{Available, Package};
@@ -324,12 +324,9 @@ pub fn complete(
     let section = section_at(doc, position.line as usize);
     let range = doc.range(typed.start..doc.offset(position));
     let item = |label: String, kind, insert: String, deprecated: bool| {
-        let docs = manual.and_then(|m| m.get(&manual_key(label.trim_end_matches(['(', ':', ' ']))));
-        let documentation = docs.map(|text| {
-            Documentation::MarkupContent(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: text.to_string(),
-            })
+        let docs = hover::describe(manual, &manual_key(label.trim_end_matches(['(', ':', ' '])));
+        let documentation = docs.map(|(text, _)| {
+            Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value: text })
         });
         CompletionItem {
             filter_text: Some(label.clone()),

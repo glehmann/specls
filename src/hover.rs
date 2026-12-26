@@ -10,7 +10,7 @@ use lsp_types::Range;
 use tree_sitter::Node;
 
 use crate::document::Document;
-use crate::{container, evr};
+use crate::{container, evr, keywords};
 
 /// Where rpm installs its spec manual. The second one is that of openSUSE.
 pub const MANUAL_PATHS: &[&str] = &[
@@ -167,25 +167,27 @@ fn keys(heading: &str) -> Vec<String> {
     keys
 }
 
-/// The manual heading documenting a keyword written in the spec.
+/// The help for a keyword: that of specls, or else that of the manual with the version of rpm to
+/// tell the user.
+pub fn describe(manual: Option<&Manual>, key: &str) -> Option<(String, Option<String>)> {
+    keywords::describe(key).map(|text| (text, None)).or_else(|| {
+        let manual = manual?;
+        Some((manual.get(key)?.to_string(), manual.version.clone()))
+    })
+}
+
+/// The key of the help for a keyword written in the spec.
 pub fn manual_key(word: &str) -> String {
     let word = word.to_lowercase();
     match word.as_str() {
-        "%pre" | "%post" | "%preun" | "%postun" | "%pretrans" | "%posttrans" | "%preuntrans"
-        | "%postuntrans" | "%verifyscript" => "basic scriptlets".into(),
-        "%triggerprein" | "%triggerin" | "%triggerun" | "%triggerpostun" => "triggers".into(),
-        w if w.starts_with("%filetrigger") || w.starts_with("%transfiletrigger") => {
-            "file triggers".into()
-        }
         "%if" | "%ifarch" | "%ifnarch" | "%ifos" | "%ifnos" | "%elif" | "%elifarch" | "%elifos"
         | "%else" | "%endif" => "conditionals".into(),
-        "%define" | "%global" | "%undefine" => "macros".into(),
         _ => word,
     }
 }
 
 /// The keyword under the cursor: a preamble tag, a section or conditional
-/// keyword, or a `%files` directive, with its range.
+/// keyword, a definition of a macro, or a `%files` directive, with its range.
 pub fn keyword_at(doc: &Document, offset: usize) -> Option<(String, Range)> {
     let mut node = doc.tree.root_node().descendant_for_byte_range(offset, offset)?;
     // The parts of Requires(post): are the tokens of a dependency tag.
@@ -197,7 +199,12 @@ pub fn keyword_at(doc: &Document, offset: usize) -> Option<(String, Range)> {
         // Source0: → Source, Requires(post): → Requires.
         let end = text.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(text.len());
         text[..end].to_string()
-    } else if node.kind() == "builtin" && matches!(text, "setup" | "patch") {
+    } else if matches!(
+        (node.kind(), text),
+        ("builtin", "setup" | "patch" | "autosetup" | "autopatch")
+            | ("global" | "define" | "undefine", _)
+            | ("simple_macro", "lang")
+    ) {
         format!("%{text}")
     } else if text.starts_with('%')
         && (!node.is_named()
@@ -301,9 +308,22 @@ A license file.
     }
 
     #[test]
+    fn specls_describes_what_the_manual_does_not() {
+        let manual = Manual { version: Some("6.1.0".into()), ..Manual::parse(MANUAL) };
+        let (text, version) = describe(Some(&manual), "%prep").unwrap();
+        assert!(text.contains("Prepares the sources."));
+        assert_eq!(version.as_deref(), Some("6.1.0"));
+        // Without a manual too.
+        let (text, version) = describe(None, "%global").unwrap();
+        assert!(text.starts_with("**%global**\n\nDefines a macro"));
+        assert_eq!(version, None);
+        assert!(describe(None, "%prep").is_none());
+    }
+
+    #[test]
     fn keywords_map_to_manual_headings() {
         let d = doc(
-            "Name: foo\nSource0: a.tgz\nRequires(post): x\n%if 1\n%endif\n\n%prep\n%setup -q\n\n%post\nx\n\n%files\n%config(noreplace) /etc/x\n%attr(0644,root,root) /a\n",
+            "Name: foo\nSource0: a.tgz\nRequires(post): x\n%if 1\n%endif\n\n%prep\n%setup -q\n\n%post\nx\n\n%files\n%config(noreplace) /etc/x\n%attr(0644,root,root) /a\n%lang(fr) /b\n\n%global foo 1\n",
         );
         let key = |line, character| {
             keyword_at(&d, d.offset(Position::new(line, character))).map(|(k, _)| k)
@@ -314,9 +334,11 @@ A license file.
         assert_eq!(key(3, 1).as_deref(), Some("conditionals"));
         assert_eq!(key(6, 2).as_deref(), Some("%prep"));
         assert_eq!(key(7, 2).as_deref(), Some("%setup"));
-        assert_eq!(key(9, 2).as_deref(), Some("basic scriptlets"));
+        assert_eq!(key(9, 2).as_deref(), Some("%post"));
         assert_eq!(key(13, 3).as_deref(), Some("%config"));
         assert_eq!(key(14, 2).as_deref(), Some("%attr"));
+        assert_eq!(key(15, 3).as_deref(), Some("%lang"));
+        assert_eq!(key(17, 3).as_deref(), Some("%global"));
         // Plain values are no keywords.
         assert_eq!(key(0, 7), None);
     }
