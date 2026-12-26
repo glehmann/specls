@@ -36,6 +36,11 @@ Hover shows:
 - built-in descriptions and examples for keywords the manual skips or only lists. These include `%global`, `%define`,
   `%undefine`, `%autosetup`, `%autopatch`, `%files`, `%changelog`, scriptlets like `%post`, triggers and the `%files`
   directives `%exclude`, `%lang` and `%docdir`;
+- the license under the cursor in a `License` tag: its full name, whether it is permissive or copyleft, whether the OSI
+  and the FSF approve it, and a link to its text. For an old name like `GPLv2` or `BSD`, the hover gives the SPDX
+  identifiers it stands for, and for a vague one like `LGPL`, those it may mean. The categories come from
+  [ScanCode LicenseDB](https://scancode-licensedb.aboutcode.org/), under
+  [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). They are no legal advice;
 - the value of a macro, when the spec's simple macros resolve it, then its definition. The definition comes from the
   spec, its tag, or rpm's macro files, with the file it is in;
 - what rpm expands a macro to, at its place in the spec. specls runs `rpmspec -P` on the buffer, with the macro echoed

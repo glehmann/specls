@@ -10,6 +10,10 @@ specls parses the specs with [tree-sitter-rpmspec](https://gitlab.com/cryptomilk
 in `grammar/`. It is generated from [a fork](https://gitlab.com/gleh/tree-sitter-rpmspec/-/tree/rpmls) that has the
 fixes of the grammar specls relies on.
 
+`xtask/licenses.py` writes `src/licenses.tsv`, the licenses that the hover describes. Run it on Fedora, with
+`fedora-license-data` installed, and give it the [version of the SPDX license
+list](https://github.com/spdx/license-list-data/releases).
+
 To build a static binary, which runs in containers of any distribution:
 
 ```sh

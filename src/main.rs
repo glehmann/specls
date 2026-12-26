@@ -17,6 +17,7 @@ mod hierarchy;
 mod hints;
 mod hover;
 mod keywords;
+mod licenses;
 mod links;
 mod lint;
 mod macros;
@@ -676,6 +677,9 @@ impl Server {
             } else {
                 parts.extend(local.iter().map(|text| code(text)));
             }
+        } else if let Some((text, license)) = licenses::hover(doc, position) {
+            parts.push(text);
+            range = Some(license);
         } else if let Some((name, true)) =
             Packages::of(doc).at(position).map(|(name, required)| (name.to_string(), required))
         {
