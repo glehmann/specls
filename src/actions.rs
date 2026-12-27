@@ -45,6 +45,7 @@ pub fn actions(
         .map(CodeActionOrCommand::CodeAction)
         .collect();
     actions.extend(replace_licenses(doc, range).map(CodeActionOrCommand::CodeAction));
+    actions.extend(fix_all(doc, current).map(CodeActionOrCommand::CodeAction));
     actions.extend(sort_dependencies(doc, range).map(CodeActionOrCommand::CodeAction));
     actions.extend(declare_patches(doc).map(CodeActionOrCommand::CodeAction));
     let (date, packager) = (today(), packager(doc));
@@ -119,6 +120,32 @@ fn fix(doc: &Document, diagnostic: &Diagnostic) -> Option<CodeAction> {
         diagnostics: Some(vec![diagnostic.clone()]),
         edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
         is_preferred: Some(true),
+        ..Default::default()
+    })
+}
+
+/// Apply the fixes of all the findings of `current` that don't change what the spec does: those of
+/// `fix`, and the removals of the duplicates and of the lines rpm no longer needs.
+fn fix_all(doc: &Document, current: &[Diagnostic]) -> Option<CodeAction> {
+    let removals =
+        current.iter().filter_map(|d| remove_duplicate(doc, d).or_else(|| remove_leftover(doc, d)));
+    let mut edits: Vec<TextEdit> = Vec::new();
+    for action in removals.chain(current.iter().filter_map(|d| fix(doc, d))) {
+        for edit in action.edit?.changes?.into_values().flatten() {
+            // Two findings can have the same fix, or one be on a removed line.
+            let overlaps = |other: &TextEdit| {
+                let (a, b) = (edit.range, other.range);
+                a.start == b.start || (a.start < b.end && b.start < a.end)
+            };
+            if !edits.iter().any(overlaps) {
+                edits.push(edit);
+            }
+        }
+    }
+    (!edits.is_empty()).then(|| CodeAction {
+        title: "Apply all the safe fixes".into(),
+        kind: Some(CodeActionKind::SOURCE_FIX_ALL),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(doc.uri.clone(), edits)]))),
         ..Default::default()
     })
 }
@@ -599,13 +626,61 @@ mod tests {
             ..Default::default()
         };
         let action = fix(&d, &diagnostic)?;
-        let mut edits = action.edit.unwrap().changes.unwrap().remove(&d.uri).unwrap();
+        Some(applied(&d, action).lines().nth(line as usize).unwrap().to_string())
+    }
+
+    /// The text of `doc` once `action` is applied.
+    fn applied(doc: &Document, action: CodeAction) -> String {
+        let mut edits = action.edit.unwrap().changes.unwrap().remove(&doc.uri).unwrap();
         edits.sort_by_key(|e| std::cmp::Reverse(e.range.start));
-        let mut text = d.text.clone();
+        let mut text = doc.text.clone();
         for e in edits {
-            text.replace_range(d.offset(e.range.start)..d.offset(e.range.end), &e.new_text);
+            text.replace_range(doc.offset(e.range.start)..doc.offset(e.range.end), &e.new_text);
         }
-        Some(text.lines().nth(line as usize).unwrap().to_string())
+        text
+    }
+
+    #[test]
+    fn all_the_safe_fixes_are_applied_at_once() {
+        let d = doc("\
+BuildRoot: %{foo}
+BuildRequires: gcc
+BuildRequires: gcc
+# %foo and %foo
+%prep
+%setup
+%patch0 -p1
+%patch1 -p1
+");
+        let finding = |line, source: &str, check: &str, details: &str| Diagnostic {
+            range: Range::new(Position::new(line, 0), Position::new(line, 0)),
+            source: Some(source.into()),
+            code: Some(NumberOrString::String(check.into())),
+            message: format!("{check} {details}"),
+            ..Default::default()
+        };
+        let mut current = leftovers::diagnostics(&d);
+        current.extend(crate::duplicates::diagnostics(&d, &Default::default()));
+        current.extend([
+            finding(0, "rpmlint", "macro-in-comment", "%{foo}"),
+            finding(3, "rpmlint", "macro-in-comment", "%foo"),
+            finding(3, "specls", "macro-in-comment", "%foo"),
+            finding(5, "rpmlint", "setup-not-quiet", ""),
+            finding(6, "rpmlint", "patch-macro-old-format", "%patch0"),
+            finding(7, "rpmlint", "patch-macro-old-format", "%patch1"),
+        ]);
+        let fixed = "\
+BuildRequires: gcc
+# %%foo and %%foo
+%prep
+%setup -q
+%patch -P 0 -p1
+%patch -P 1 -p1
+";
+        assert_eq!(applied(&d, fix_all(&d, &current).unwrap()), fixed);
+        // A choice is left to the packager.
+        assert!(fix_all(&d, &[finding(0, "specls", "unused-macro", "%{foo}")]).is_none());
+        assert!(fix_all(&d, &[]).is_none());
     }
 
     #[test]

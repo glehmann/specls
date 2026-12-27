@@ -100,6 +100,15 @@ changes only the line of the finding, when the line still holds what it is about
 
 Other actions:
 
+- **Apply all the safe fixes**: specls applies at once the fixes of the table above, and removes the duplicates and the
+  lines that rpm no longer needs. The other findings leave you a choice, like the similar names of a typo, an unused
+  macro or ShellCheck's fixes, and stay one by one. In VS Code, run "Fix All" from the command palette. To have it done
+  when you save, add this to your settings:
+
+  ```json
+  "[rpmspec]": { "editor.codeActionsOnSave": { "source.fixAll": "explicit" } }
+  ```
+
 - **Fix a typo**: for `package-not-found` and `undefined-macro`, specls offers up to three similar names, like
   `openssl-devel` for `opensl-devel`. The packages are those of the workspace and of the repositories, and the macros
   those of the spec and of rpm.
