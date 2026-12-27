@@ -120,7 +120,7 @@
   "%posttrans"
   "%preuntrans"
   "%postuntrans"
-  "%verify"
+  "%verifyscript"
 ] @module.builtin
 
 ; Scriptlet interpreter (-p <program>)
@@ -136,6 +136,7 @@
 
 ; Trigger scriptlets
 [
+  "%trigger"
   "%triggerprein"
   "%triggerin"
   "%triggerun"
@@ -204,8 +205,7 @@
 ; %config options: noreplace, missingok
 (config_option) @variable.parameter
 
-; The %verify of the files lists the attributes to check. Its pattern
-; comes after the one of the %verify scriptlet, so that it wins.
+; The %verify of the files lists the attributes to check
 (verify
   "%verify" @keyword.type)
 
@@ -426,7 +426,9 @@
   "<"
   "<="
   "="
+  "=<"
   "=="
+  "=>"
   ">"
   ">="
   "and"

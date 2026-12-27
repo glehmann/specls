@@ -381,7 +381,7 @@ Summary: l
                 "f = 1:2.3",
                 "g = %",
                 "h = 1.2^git3+x",
-                "i = %",
+                "i == 1",
             ]
         );
         // %{version} is the one of the last package that sets it.

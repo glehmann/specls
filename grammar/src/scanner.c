@@ -32,6 +32,22 @@
  */
 #define MAX_LOOKAHEAD_LINES 2000
 
+/**
+ * @brief Maximum lines to scan ahead for the closing brace of a macro
+ *
+ * The longest expansions are lists, like the modules of %{py3_check_import ...}
+ * or the script of %{python_expand ...}, and take up to 70 lines. The limit
+ * keeps a %{name being typed from taking a brace far below.
+ */
+#define MAX_MACRO_LINES 100
+
+/* The number of lines to read to find the end of a %description */
+#define MAX_DESCRIPTION_LINES 200
+
+/** Longest name of an %if macro of ALT Linux. The buffers of the names hold
+ *  more characters than this, but not always the whole name. */
+#define MAX_ALT_IF_LENGTH 30
+
 /** @brief Get the number of elements in a static array */
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 
@@ -109,15 +125,32 @@ enum TokenType {
     /* Zero-width marker before a macro joined to the previous part of a
        dependency name, without blanks between them */
     MACRO_JOIN,
+    SAME_LINE, /**< Zero-width, before a macro on the same line */
     /* Zero-width marker before a macro definition line in text content */
     TEXT_MACRO_DEFINITION_START, /**< Before %define/%global/%undefine at line
                                     start inside text */
     /* Newline token for explicit line termination */
-    NEWLINE,          /**< Newline character for line-sensitive contexts */
-    END_OF_FILE,      /**< Empty token at the end of the file */
-    MACRO_CLOSE,      /**< Closing brace of a macro expansion on one line */
-    TRAILING_PERCENT, /**< A % before the end of its line, in text */
-    ERROR_SENTINEL    /**< Valid only during error recovery */
+    NEWLINE,        /**< Newline character for line-sensitive contexts */
+    END_OF_FILE,    /**< Empty token at the end of the file */
+    MACRO_CLOSE,    /**< Closing brace of a macro expansion */
+    MACRO_LINE_END, /**< Line end inside a macro expansion */
+    LONE_PERCENT,   /**< A % that starts no macro, like before a blank */
+    ERROR_SENTINEL, /**< Valid only during error recovery */
+    PERCENT,        /**< The % of a macro named like a section, %post_service */
+    FILES_ENDING_IF, /**< %if in the body, whose last section is a %files */
+    FILES_ENDING_IFARCH,
+    FILES_ENDING_IFNARCH,
+    FILES_ENDING_IFOS,
+    FILES_ENDING_IFNOS,
+    DESCRIPTION_ENDING_IF, /**< %if before the body, with text after it */
+    DESCRIPTION_ENDING_IFARCH,
+    DESCRIPTION_ENDING_IFNARCH,
+    DESCRIPTION_ENDING_IFOS,
+    DESCRIPTION_ENDING_IFNOS,
+    KEYWORD_MACRO,  /**< Name of a macro that is also a keyword, %pre */
+    CHANGELOG_LINE, /**< Never emitted, valid only in a changelog entry */
+    LONE_QUOTE,     /**< A quote that no other one closes on its line */
+    SECTION_TEXT    /**< %files inside a line of a script */
 };
 
 /**
@@ -131,6 +164,7 @@ enum TokenType {
 struct Scanner {
     bool lookahead_cache_valid; /**< Whether cached result is valid */
     bool lookahead_has_section; /**< Cached result: found section keyword? */
+    bool last_line_ended;       /**< Whether the end of file ended a line */
 };
 
 /**
@@ -163,41 +197,9 @@ static const char *const KEYWORDS[] = {
     "autosetup",
     "patch",
     "autopatch",
-    /* Builtin string macros */
-    "echo",
-    "error",
-    "expand",
-    "getenv",
-    "len",
-    "lower",
-    "macrobody",
-    "quote",
-    "reverse",
-    "shescape",
-    "shrink",
-    "upper",
-    "warn",
-    /* Builtin path macros */
-    "basename",
-    "dirname",
-    "exists",
-    "load",
-    "suffix",
-    "uncompress",
-    /* Builtin URL macros */
-    "url2path",
-    "u2p",
-    /* Builtin multi-arg macros */
-    "gsub",
-    "sub",
-    "rep",
-    /* Builtin standalone macros
-     * dump, trace, rpmversion, getncpus and verbose are left out on purpose:
-     * they work without arguments, so %dump on its own is a simple macro */
+    /* The other builtins are left out on purpose: %dump on its own, and
+     * %error with its message, are like any other macro */
     "dnl",
-    /* Other builtins */
-    "expr",
-    "lua",
     /* End marker */
     NULL,
 };
@@ -241,7 +243,9 @@ static const char *const SCRIPTLET_KEYWORDS[] = {
     "posttrans",
     "preuntrans",
     "postuntrans",
+    "verifyscript",
     /* Triggers */
+    "trigger", /* The same as triggerin */
     "triggerin",
     "triggerun",
     "triggerpostun",
@@ -375,6 +379,43 @@ static inline bool strequal(const char *literal, const char *id, size_t len)
 }
 
 /**
+ * @brief Check if an identifier starts with the name of a section
+ *
+ * rpm ignores the case of these names: %Description is a section.
+ */
+static bool starts_with_section(const char *section, const char *id, size_t len)
+{
+    for (size_t i = 0; section[i] != '\0'; i++) {
+        if (i >= len ||
+            (id[i] != section[i] &&
+             (id[i] < 'A' || id[i] > 'Z' || id[i] - 'A' + 'a' != section[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static inline bool is_files(const char *id, size_t len)
+{
+    return len == 5 && starts_with_section("files", id, len);
+}
+
+/**
+ * @brief Check if an identifier is one of the names of sections of an array
+ */
+static bool
+matches_section_array(const char *id, size_t len, const char *const *sections)
+{
+    for (size_t i = 0; sections[i] != NULL; i++) {
+        if (len == strlen(sections[i]) &&
+            starts_with_section(sections[i], id, len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Check if identifier is "nil" (special macro)
  */
 static inline bool is_nil(const char *id, size_t len)
@@ -425,11 +466,71 @@ matches_keyword_array(const char *str, size_t len, const char *const *keywords)
 }
 
 /**
+ * @brief Check if a string is a macro that expands to %if
+ *
+ * ALT Linux defines them on top of %if: "%if_enabled static" checks a build
+ * option, and "%ifdef name" checks a macro. The grammar reads them like %if,
+ * with the name as the condition. openSUSE has "%ifpython2", which takes none.
+ */
+static bool is_alt_if_keyword(const char *str, size_t len)
+{
+    static const char *const keywords[] = {
+        "if_enabled",
+        "if_disabled",
+        "if_with",
+        "if_without",
+        "ifdef",
+        "ifndef",
+        "if_feature",
+        "if_notfeature",
+        "if_xfce4_need_exo",
+        "if_xfce4_wayland_support",
+        "ifpython2",
+        "ifpython3",
+        NULL,
+    };
+
+    if (matches_keyword_array(str, len, keywords)) {
+        return true;
+    }
+
+    /* Comparisons of versions: %ifver_gteq, %Nif_ver_lt, %qbIF_ver_gteq */
+    static const char *const comparisons[] = {
+        "ver_eq",
+        "ver_not_eq",
+        "ver_gt",
+        "ver_gteq",
+        "ver_lt",
+        "ver_lteq",
+        NULL,
+    };
+
+    if (len > MAX_ALT_IF_LENGTH) {
+        return false;
+    }
+    for (const char *const *kw = comparisons; *kw != NULL; kw++) {
+        size_t kw_len = strlen(*kw);
+        if (len < kw_len + 2 || strncmp(&str[len - kw_len], *kw, kw_len) != 0) {
+            continue;
+        }
+        size_t end = len - kw_len;
+        if (end > 2 && str[end - 1] == '_') {
+            end--;
+        }
+        if (strncmp(&str[end - 2], "if", 2) == 0 ||
+            strncmp(&str[end - 2], "IF", 2) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Check if a string matches a scriptlet keyword
  */
 static bool is_scriptlet_keyword(const char *str, size_t len)
 {
-    return matches_keyword_array(str, len, SCRIPTLET_KEYWORDS);
+    return matches_section_array(str, len, SCRIPTLET_KEYWORDS);
 }
 
 /**
@@ -437,7 +538,7 @@ static bool is_scriptlet_keyword(const char *str, size_t len)
  */
 static bool is_subsection_keyword(const char *str, size_t len)
 {
-    return matches_keyword_array(str, len, SUBSECTION_KEYWORDS);
+    return matches_section_array(str, len, SUBSECTION_KEYWORDS);
 }
 
 /**
@@ -446,7 +547,7 @@ static bool is_subsection_keyword(const char *str, size_t len)
 static bool is_section_keyword(const char *str, size_t len)
 {
     return is_subsection_keyword(str, len) || is_scriptlet_keyword(str, len) ||
-           strequal("files", str, len);
+           is_files(str, len);
 }
 
 /**
@@ -459,9 +560,9 @@ static bool is_section_keyword(const char *str, size_t len)
 static bool is_keyword(const char *str, size_t len)
 {
     return matches_keyword_array(str, len, KEYWORDS) ||
-           matches_keyword_array(str, len, SUBSECTION_KEYWORDS) ||
-           matches_keyword_array(str, len, SCRIPTLET_KEYWORDS) ||
-           strequal("files", str, len);
+           matches_section_array(str, len, SUBSECTION_KEYWORDS) ||
+           matches_section_array(str, len, SCRIPTLET_KEYWORDS) ||
+           is_files(str, len);
 }
 
 /**
@@ -494,6 +595,8 @@ static inline void advance(TSLexer *lexer)
  *
  * It tracks brace nesting depth to handle content like:
  *   %{expand: return {0:0, 11:+1}[c] }
+ * When braces hold a macro, the content ends before them: the grammar matches
+ * them, as the scanner does not know the depth after the macro.
  *
  * By stopping at %, macros inside expand content will be parsed
  * by the grammar and properly highlighted.
@@ -504,18 +607,19 @@ static inline void advance(TSLexer *lexer)
 static bool scan_expand_content(TSLexer *lexer)
 {
     int32_t brace_depth = 0;
+    /* Whether there is content before the first unclosed brace */
     bool has_content = false;
 
     while (!lexer->eof(lexer)) {
         switch (lexer->lookahead) {
         case '%':
-            /* Mark position before % so we can stop here if needed */
-            lexer->mark_end(lexer);
             advance(lexer);
             if (lexer->eof(lexer)) {
                 /* Trailing % at EOF - include it */
-                lexer->mark_end(lexer);
-                has_content = true;
+                if (brace_depth == 0) {
+                    lexer->mark_end(lexer);
+                    has_content = true;
+                }
                 goto done;
             }
 
@@ -526,12 +630,14 @@ static bool scan_expand_content(TSLexer *lexer)
                 /* %%, %#, %* - consume as content (escaped or special macro) */
                 /* These will be re-evaluated after expand */
                 advance(lexer);
-                lexer->mark_end(lexer);
-                has_content = true;
+                if (brace_depth == 0) {
+                    lexer->mark_end(lexer);
+                    has_content = true;
+                }
                 continue;
             case '{':
                 /* %{ - real macro expansion, stop BEFORE the % */
-                /* mark_end was called before %, so token ends there */
+                /* The token ends at its last mark, before the % */
                 goto done;
             case '0':
             case '1':
@@ -547,21 +653,23 @@ static bool scan_expand_content(TSLexer *lexer)
                 while (is_digit(lexer->lookahead)) {
                     advance(lexer);
                 }
-                lexer->mark_end(lexer);
-                has_content = true;
+                if (brace_depth == 0) {
+                    lexer->mark_end(lexer);
+                    has_content = true;
+                }
                 continue;
             default:
                 /* Other % sequences - include % and continue */
-                lexer->mark_end(lexer);
-                has_content = true;
+                if (brace_depth == 0) {
+                    lexer->mark_end(lexer);
+                    has_content = true;
+                }
                 continue;
             }
         case '{':
             /* Nested opening brace - track depth */
             brace_depth++;
-            has_content = true;
             advance(lexer);
-            lexer->mark_end(lexer);
             continue;
         case '}':
             if (brace_depth == 0) {
@@ -571,15 +679,19 @@ static bool scan_expand_content(TSLexer *lexer)
             }
             /* Closing a nested brace */
             brace_depth--;
-            has_content = true;
             advance(lexer);
-            lexer->mark_end(lexer);
+            if (brace_depth == 0) {
+                lexer->mark_end(lexer);
+                has_content = true;
+            }
             continue;
         default:
             /* Any other character is part of the content */
-            has_content = true;
             advance(lexer);
-            lexer->mark_end(lexer);
+            if (brace_depth == 0) {
+                lexer->mark_end(lexer);
+                has_content = true;
+            }
             continue;
         }
     }
@@ -601,6 +713,8 @@ done:
  *
  * It tracks parenthesis nesting depth to handle content like:
  *   %(test $(echo hello) = hello && echo success)
+ * When parentheses hold a macro, the content ends before them, like in
+ * scan_expand_content().
  *
  * By stopping at %, macros inside shell content will be parsed
  * by the grammar and properly highlighted.
@@ -611,37 +725,57 @@ done:
 static bool scan_shell_content(TSLexer *lexer)
 {
     int32_t paren_depth = 0;
+    /* Whether there is content before the first unclosed parenthesis */
     bool has_content = false;
 
     while (!lexer->eof(lexer)) {
         switch (lexer->lookahead) {
         case '%':
-            /* Mark position before % so we can stop here if needed */
-            lexer->mark_end(lexer);
             advance(lexer);
             if (lexer->eof(lexer)) {
                 /* Trailing % at EOF - include it as content */
-                lexer->mark_end(lexer);
-                has_content = true;
+                if (paren_depth == 0) {
+                    lexer->mark_end(lexer);
+                    has_content = true;
+                }
                 goto done;
+            }
+            /* rpm reads no section and no definition in a command */
+            if (is_identifier_start(lexer->lookahead)) {
+                char keyword[32];
+                size_t len = 0;
+                while (is_identifier_char(lexer->lookahead)) {
+                    if (len < sizeof(keyword)) {
+                        keyword[len++] = (char)lexer->lookahead;
+                    }
+                    advance(lexer);
+                }
+                if (!is_keyword(keyword, len)) {
+                    goto done;
+                }
+                if (paren_depth == 0) {
+                    lexer->mark_end(lexer);
+                    has_content = true;
+                }
+                continue;
             }
             /* Check if what follows can start a valid macro */
             if (is_macro_start(lexer->lookahead)) {
                 /* Real macro start - stop BEFORE the % */
-                /* mark_end was called before %, so token ends there */
+                /* The token ends at its last mark, before the % */
                 goto done;
             }
             /* Not a valid macro start (e.g., %. in ${var%.*}) */
             /* Include % as shell content and continue */
-            lexer->mark_end(lexer);
-            has_content = true;
+            if (paren_depth == 0) {
+                lexer->mark_end(lexer);
+                has_content = true;
+            }
             continue;
         case '(':
             /* Nested opening paren - track depth */
             paren_depth++;
-            has_content = true;
             advance(lexer);
-            lexer->mark_end(lexer);
             continue;
         case ')':
             if (paren_depth == 0) {
@@ -651,15 +785,19 @@ static bool scan_shell_content(TSLexer *lexer)
             }
             /* Closing a nested paren */
             paren_depth--;
-            has_content = true;
             advance(lexer);
-            lexer->mark_end(lexer);
+            if (paren_depth == 0) {
+                lexer->mark_end(lexer);
+                has_content = true;
+            }
             continue;
         default:
             /* Any other character is part of the content */
-            has_content = true;
             advance(lexer);
-            lexer->mark_end(lexer);
+            if (paren_depth == 0) {
+                lexer->mark_end(lexer);
+                has_content = true;
+            }
             continue;
         }
     }
@@ -672,8 +810,53 @@ done:
 /* TOKEN SCANNERS                                                             */
 /* ========================================================================== */
 
+/** The sections that keep the lines after the conditional they end in */
+enum LineOwner {
+    OWNER_OTHER,
+    OWNER_PACKAGE,
+    OWNER_DESCRIPTION, /* Only when text follows the conditional */
+    OWNER_FILES
+};
+
+static enum LineOwner line_owner(const char *id, size_t len)
+{
+    if (is_files(id, len)) {
+        return OWNER_FILES;
+    }
+    if (len == 7 && starts_with_section("package", id, len)) {
+        return OWNER_PACKAGE;
+    }
+    if (len == 11 && starts_with_section("description", id, len)) {
+        return OWNER_DESCRIPTION;
+    }
+    return OWNER_OTHER;
+}
+
+/** The section around a conditional */
+enum Around { AROUND_OTHER, AROUND_DESCRIPTION, AROUND_SCRIPT };
+
+/**
+ * @brief Check if the grammar reads a section inside a conditional of another
+ *
+ * It reads the tags of a %package and the files of a %files only outside of
+ * the other section. A %description only holds other descriptions.
+ */
+static bool can_hold(enum Around around, enum LineOwner owner)
+{
+    return owner == OWNER_DESCRIPTION ||
+           (owner == OWNER_OTHER && around == AROUND_SCRIPT);
+}
+
+static bool text_follows(TSLexer *lexer);
+
 /** Function pointer type for keyword checking */
 typedef bool (*keyword_checker_fn)(const char *, size_t);
+
+/** Whether the name of a section can end here */
+static bool ends_name(TSLexer *lexer)
+{
+    return is_space(lexer->lookahead) || lexer->eof(lexer);
+}
 
 /**
  * @brief Lookahead to check if %if body contains matching keywords
@@ -686,18 +869,24 @@ typedef bool (*keyword_checker_fn)(const char *, size_t);
  * @param nestable If not NULL, a matching keyword that it also matches is
  *        ignored after a line of script content: its section then starts
  *        inside the conditional. Comments, %dnl, macro definitions and
- *        conditionals are not script content.
+ *        conditionals are not script content. A section that is not a
+ *        scriptlet, like %files, also needs a line that is not a macro,
+ *        as macros like %ldconfig_scriptlets are sections.
  * @return true if the body contains matching keywords, false otherwise
  */
 static bool conditional_body_has_keyword(TSLexer *lexer,
                                          keyword_checker_fn checker,
-                                         keyword_checker_fn nestable)
+                                         keyword_checker_fn nestable,
+                                         int32_t *depth,
+                                         enum LineOwner *owner)
 {
     /* Track nesting depth of conditionals */
     int32_t nesting = 1; /* We're already inside one %if */
     int32_t lines_scanned = 0;
     bool at_line_start = true;
+    bool indented = false; /* rpm reads no section after blanks */
     bool after_script = false;
+    bool after_shell = false; /* A line of script other than a macro */
 
     /* Scan character by character, looking for matching keywords */
     while (!lexer->eof(lexer) && lines_scanned < MAX_LOOKAHEAD_LINES) {
@@ -710,19 +899,21 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
                 lexer->advance(lexer, false);
             }
             at_line_start = true;
+            indented = false;
             lines_scanned++;
             continue;
         }
 
         if (c == ' ' || c == '\t') {
             /* Whitespace at line start - still at line start */
+            indented = true;
             lexer->advance(lexer, false);
             continue;
         }
 
         /* A line that starts with neither % nor # is script content */
         if (at_line_start && lines_scanned > 0 && c != '%' && c != '#') {
-            after_script = true;
+            after_script = after_shell = true;
         }
 
         if (c == '%' && at_line_start) {
@@ -754,13 +945,19 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
                          strequal("ifarch", id_buf, id_len) ||
                          strequal("ifnarch", id_buf, id_len) ||
                          strequal("ifos", id_buf, id_len) ||
-                         strequal("ifnos", id_buf, id_len)) {
+                         strequal("ifnos", id_buf, id_len) ||
+                         is_alt_if_keyword(id_buf, id_len)) {
                     nesting++;
                 }
                 /* Check using the provided checker function */
-                else if (checker(id_buf, id_len) &&
-                         !(after_script && nestable &&
-                           nestable(id_buf, id_len))) {
+                else if (!indented && ends_name(lexer) &&
+                         checker(id_buf, id_len) &&
+                         !((is_scriptlet_keyword(id_buf, id_len)
+                                ? after_script
+                                : after_shell) &&
+                           nestable && nestable(id_buf, id_len))) {
+                    *depth = nesting;
+                    *owner = line_owner(id_buf, id_len);
                     return true;
                 }
                 /* Any other macro is script content */
@@ -793,17 +990,111 @@ static bool conditional_body_has_keyword(TSLexer *lexer,
 }
 
 /**
- * @brief Lookahead to check if %if body contains section keywords
+ * @brief Check if the current section goes on after a conditional
  *
- * Used to determine if a conditional inside a scriptlet is top-level
- * (contains sections like %files, %package) or scriptlet-level.
- * Sections matched by nestable may start inside a scriptlet-level
- * conditional, after its script lines.
+ * A section that starts in a conditional can end with it:
+ *
+ *   %description
+ *   %if %{with python}
+ *   %description python
+ *   %endif
+ *   This text is in one of the descriptions.
+ *
+ * The scan starts after the name of a section of the conditional. The section
+ * does not go on when the conditional holds a section that it can't hold.
+ *
+ * @param lexer The lexer
+ * @param nesting The depth of the conditionals at this position
+ * @param around The section around the conditional
+ * @param owner This section. Set to the last section of the conditional.
+ */
+static bool text_follows_conditional(TSLexer *lexer,
+                                     int32_t nesting,
+                                     enum Around around,
+                                     enum LineOwner *owner)
+{
+    bool follows = can_hold(around, *owner);
+    for (int32_t lines = 0; lines < MAX_LOOKAHEAD_LINES; lines++) {
+        while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+            advance(lexer);
+        }
+        bool indented = false;
+        while (is_space(lexer->lookahead)) {
+            indented = lexer->lookahead != '\n';
+            advance(lexer);
+        }
+        if (lexer->eof(lexer)) {
+            break;
+        }
+        if (lexer->lookahead != '%') {
+            if (nesting == 0 && lexer->lookahead != '#') {
+                return follows;
+            }
+            continue;
+        }
+        advance(lexer);
+        /* %{__make} check, but not %{?scl:...}, which can hold sections */
+        if (nesting == 0 && lexer->lookahead == '{') {
+            advance(lexer);
+            if (is_identifier_start(lexer->lookahead)) {
+                return follows;
+            }
+            break;
+        }
+        char keyword[32] = {0};
+        size_t len = 0;
+        while (is_identifier_char(lexer->lookahead)) {
+            if (len < sizeof(keyword)) {
+                keyword[len++] = (char)lexer->lookahead;
+            }
+            advance(lexer);
+        }
+        /* %__make check, or a macro with other text after it */
+        if (nesting == 0) {
+            if (len > 0 && !is_keyword(keyword, len) &&
+                !is_alt_if_keyword(keyword, len) &&
+                (strncmp(keyword, "__", 2) == 0 || text_follows(lexer))) {
+                return follows;
+            }
+            break;
+        }
+        if (strequal("endif", keyword, len)) {
+            nesting--;
+        } else if (strequal("if", keyword, len) ||
+                   strequal("ifarch", keyword, len) ||
+                   strequal("ifnarch", keyword, len) ||
+                   strequal("ifos", keyword, len) ||
+                   strequal("ifnos", keyword, len) ||
+                   is_alt_if_keyword(keyword, len)) {
+            nesting++;
+        } else if (!indented && ends_name(lexer) &&
+                   is_section_keyword(keyword, len)) {
+            *owner = line_owner(keyword, len);
+            follows = follows && can_hold(around, *owner);
+        }
+    }
+    if (*owner == OWNER_DESCRIPTION) {
+        *owner = OWNER_OTHER;
+    }
+    return false;
+}
+
+/**
+ * @brief Check if a conditional body has a section that ends with it
  */
 static bool conditional_body_has_section(TSLexer *lexer,
-                                         keyword_checker_fn nestable)
+                                         keyword_checker_fn nestable,
+                                         enum Around around,
+                                         enum LineOwner *owner)
 {
-    return conditional_body_has_keyword(lexer, is_section_keyword, nestable);
+    int32_t depth;
+    return conditional_body_has_keyword(lexer,
+                                        is_section_keyword,
+                                        nestable,
+                                        &depth,
+                                        owner) &&
+           !(text_follows_conditional(lexer, depth, around, owner) &&
+             around != AROUND_OTHER);
 }
 
 /**
@@ -821,9 +1112,16 @@ static bool is_other_section_keyword(const char *str, size_t len)
  * files context. %files can contain nested %files but not scriptlets or
  * subsections like %package and %description.
  */
-static bool conditional_body_has_other_section(TSLexer *lexer)
+static bool conditional_body_has_other_section(TSLexer *lexer,
+                                               enum LineOwner *owner)
 {
-    return conditional_body_has_keyword(lexer, is_other_section_keyword, NULL);
+    int32_t depth;
+    return conditional_body_has_keyword(lexer,
+                                        is_other_section_keyword,
+                                        NULL,
+                                        &depth,
+                                        owner) &&
+           (text_follows_conditional(lexer, depth, AROUND_OTHER, owner), true);
 }
 
 /**
@@ -943,15 +1241,22 @@ static bool scan_macro(TSLexer *lexer, const bool *valid_symbols)
             id_buf[id_len < sizeof(id_buf) ? id_len : sizeof(id_buf) - 1] =
                 '\0';
 
-            /* Check if it's a keyword - if so, don't match */
-            if (is_keyword(id_buf, id_len)) {
-                return false;
-            }
-
-            /* Check if it's legacy patch syntax (patchN) - let grammar handle
+            /*
+             * Check if it's a keyword, or legacy patch syntax (patchN) - let
+             * grammar handle those that have a meaning everywhere
              */
-            if (is_patch_legacy(id_buf, id_len)) {
-                return false;
+            if (is_keyword(id_buf, id_len) || is_patch_legacy(id_buf, id_len)) {
+                if (!valid_symbols[KEYWORD_MACRO] ||
+                    !(is_section_keyword(id_buf, id_len) ||
+                      strncmp(id_buf, "patch", 5) == 0 ||
+                      strequal("setup", id_buf, id_len) ||
+                      strequal("autosetup", id_buf, id_len) ||
+                      strequal("autopatch", id_buf, id_len))) {
+                    return false;
+                }
+                lexer->mark_end(lexer);
+                lexer->result_symbol = KEYWORD_MACRO;
+                return true;
             }
 
             /* Check if it's "nil" - special macro, not simple macro */
@@ -981,13 +1286,15 @@ static bool scan_macro(TSLexer *lexer, const bool *valid_symbols)
  */
 static bool conditional_body_has_section_cached(struct Scanner *scanner,
                                                 TSLexer *lexer,
-                                                keyword_checker_fn nestable)
+                                                keyword_checker_fn nestable,
+                                                enum Around around,
+                                                enum LineOwner *owner)
 {
     if (scanner->lookahead_cache_valid) {
         return scanner->lookahead_has_section;
     }
 
-    bool result = conditional_body_has_section(lexer, nestable);
+    bool result = conditional_body_has_section(lexer, nestable, around, owner);
     scanner->lookahead_cache_valid = true;
     scanner->lookahead_has_section = result;
     return result;
@@ -1005,40 +1312,68 @@ struct CondTokens {
         subsection; /**< Subsection token (description, package, etc.) */
     enum TokenType scriptlet; /**< Scriptlet token */
     enum TokenType files;     /**< Files section token */
-    bool top_valid;        /**< Top-level token is valid in current context */
-    bool subsection_valid; /**< Subsection token is valid */
-    bool scriptlet_valid;  /**< Scriptlet token is valid */
-    bool files_valid;      /**< Files token is valid */
+    bool top_valid;          /**< Top-level token is valid in current context */
+    bool subsection_valid;   /**< Subsection token is valid */
+    bool scriptlet_valid;    /**< Scriptlet token is valid */
+    bool files_valid;        /**< Files token is valid */
+    enum Around around;      /* The section that holds the conditional */
+    bool files_ending_valid; /* The FILES_ENDING token is valid */
+    bool description_ending_valid; /* The DESCRIPTION_ENDING token is valid */
 };
 
 /**
  * @brief Conditional keyword definition for table-driven lookup
  */
 struct CondKeyword {
-    const char *name;          /**< Keyword name (e.g., "if", "ifarch") */
-    enum TokenType top;        /**< Top-level token for this keyword */
-    enum TokenType subsection; /**< Subsection token for this keyword */
-    enum TokenType scriptlet;  /**< Scriptlet token for this keyword */
-    enum TokenType files;      /**< Files token for this keyword */
+    const char *name;            /**< Keyword name (e.g., "if", "ifarch") */
+    enum TokenType top;          /**< Top-level token for this keyword */
+    enum TokenType subsection;   /**< Subsection token for this keyword */
+    enum TokenType scriptlet;    /**< Scriptlet token for this keyword */
+    enum TokenType files;        /**< Files token for this keyword */
+    enum TokenType files_ending; /**< Token when it ends in a %files */
+    enum TokenType
+        description_ending; /**< Token when it ends in a %description */
 };
 
 /**
  * @brief Table of conditional keywords and their tokens
  */
 static const struct CondKeyword COND_KEYWORDS[] = {
-    {"if", TOP_LEVEL_IF, SUBSECTION_IF, SCRIPTLET_IF, FILES_IF},
+    {"if",
+     TOP_LEVEL_IF,
+     SUBSECTION_IF,
+     SCRIPTLET_IF,
+     FILES_IF,
+     FILES_ENDING_IF,
+     DESCRIPTION_ENDING_IF},
     {"ifarch",
      TOP_LEVEL_IFARCH,
      SUBSECTION_IFARCH,
      SCRIPTLET_IFARCH,
-     FILES_IFARCH},
+     FILES_IFARCH,
+     FILES_ENDING_IFARCH,
+     DESCRIPTION_ENDING_IFARCH},
     {"ifnarch",
      TOP_LEVEL_IFNARCH,
      SUBSECTION_IFNARCH,
      SCRIPTLET_IFNARCH,
-     FILES_IFNARCH},
-    {"ifos", TOP_LEVEL_IFOS, SUBSECTION_IFOS, SCRIPTLET_IFOS, FILES_IFOS},
-    {"ifnos", TOP_LEVEL_IFNOS, SUBSECTION_IFNOS, SCRIPTLET_IFNOS, FILES_IFNOS},
+     FILES_IFNARCH,
+     FILES_ENDING_IFNARCH,
+     DESCRIPTION_ENDING_IFNARCH},
+    {"ifos",
+     TOP_LEVEL_IFOS,
+     SUBSECTION_IFOS,
+     SCRIPTLET_IFOS,
+     FILES_IFOS,
+     FILES_ENDING_IFOS,
+     DESCRIPTION_ENDING_IFOS},
+    {"ifnos",
+     TOP_LEVEL_IFNOS,
+     SUBSECTION_IFNOS,
+     SCRIPTLET_IFNOS,
+     FILES_IFNOS,
+     FILES_ENDING_IFNOS,
+     DESCRIPTION_ENDING_IFNOS},
 };
 #define NUM_COND_KEYWORDS ARRAY_SIZE(COND_KEYWORDS)
 
@@ -1053,12 +1388,14 @@ static const struct CondKeyword COND_KEYWORDS[] = {
  * @param scanner Scanner state for caching
  * @param lexer Lexer for lookahead
  * @param ctx Context tokens and validity
+ * @param owner Set to the last section of a top-level conditional
  * @return The token to emit
  */
 static enum TokenType
 select_conditional_token_type(struct Scanner *scanner,
                               TSLexer *lexer,
-                              const struct CondTokens *ctx)
+                              const struct CondTokens *ctx,
+                              enum LineOwner *owner)
 {
     /*
      * Files context with top-level also valid - use lookahead
@@ -1075,7 +1412,7 @@ select_conditional_token_type(struct Scanner *scanner,
      * subpkg ... %endif).
      */
     if (ctx->files_valid && ctx->top_valid) {
-        if (conditional_body_has_other_section(lexer)) {
+        if (conditional_body_has_other_section(lexer, owner)) {
             /* Body contains another section - use top-level */
             return ctx->top;
         }
@@ -1102,22 +1439,26 @@ select_conditional_token_type(struct Scanner *scanner,
     /* Only top-level is valid */
     if (ctx->top_valid && !ctx->subsection_valid && !ctx->scriptlet_valid) {
         scanner->lookahead_cache_valid = false;
+        if (ctx->files_ending_valid || ctx->description_ending_valid) {
+            conditional_body_has_section(lexer, NULL, AROUND_OTHER, owner);
+        }
         return ctx->top;
     }
 
     /* Ambiguous: top + subsection or top + scriptlet - use lookahead */
     if (ctx->top_valid && (ctx->subsection_valid || ctx->scriptlet_valid)) {
         /*
-         * In a scriptlet, the scriptlet sections may start in the
-         * conditional after script lines, like %generate_buildrequires in
-         * the %else of a %prep
+         * In a scriptlet, the sections may start in the conditional after
+         * script lines, like %generate_buildrequires in the %else of a %prep,
+         * or %files in the conditional that ends an %install
          */
         bool has_section = conditional_body_has_section_cached(
             scanner,
             lexer,
-            ctx->scriptlet_valid && !ctx->subsection_valid
-                ? is_scriptlet_keyword
-                : NULL);
+            ctx->scriptlet_valid && !ctx->subsection_valid ? is_section_keyword
+                                                           : NULL,
+            ctx->around,
+            owner);
         /* Invalidate cache for next conditional */
         scanner->lookahead_cache_valid = false;
         if (has_section) {
@@ -1220,11 +1561,51 @@ static const struct SectionKeyword *lookup_section_keyword(const char *id,
     for (const struct SectionKeyword *kw = SECTION_KEYWORDS_MAP;
          kw->name != NULL;
          kw++) {
-        if (strequal(kw->name, id, len)) {
+        if (len == kw->len && starts_with_section(kw->name, id, len)) {
             return kw;
         }
     }
     return NULL;
+}
+
+/**
+ * @brief Check if a macro name only starts like a keyword, like post_service
+ *
+ * The lexer reads the % and the name of these sections as one token, which
+ * also matches the start of a longer name. The same goes for the other
+ * keywords, like %else and %dnl. The sections of SECTION_KEYWORDS don't have
+ * this problem: the scanner reads their whole name.
+ */
+static bool starts_like_keyword(const char *str, size_t len)
+{
+    static const char *const others[] = {"files", "verify", NULL};
+    const char *const *const lists[] = {SCRIPTLET_KEYWORDS,
+                                        SUBSECTION_KEYWORDS,
+                                        others};
+    bool starts = false;
+
+    for (size_t i = 0; i < ARRAY_SIZE(lists); i++) {
+        for (const char *const *kw = lists[i]; *kw != NULL; kw++) {
+            size_t kw_len = strlen(*kw);
+            if (!starts_with_section(*kw, str, len)) {
+                continue;
+            }
+            if (len == kw_len) {
+                return false;
+            }
+            starts |= lookup_section_keyword(*kw, kw_len) == NULL;
+        }
+    }
+    for (const char *const *kw = KEYWORDS; *kw != NULL; kw++) {
+        size_t kw_len = strlen(*kw);
+        if (len >= kw_len && strncmp(str, *kw, kw_len) == 0) {
+            if (len == kw_len) {
+                return false;
+            }
+            starts = true;
+        }
+    }
+    return starts;
 }
 
 /* ========================================================================== */
@@ -1241,7 +1622,7 @@ static bool is_cond_keyword(const char *id, size_t len)
             return true;
         }
     }
-    return false;
+    return is_alt_if_keyword(id, len);
 }
 
 /**
@@ -1260,6 +1641,11 @@ static bool try_scan_conditional(struct Scanner *scanner,
                                  const char *keyword,
                                  size_t keyword_len)
 {
+    if (is_alt_if_keyword(keyword, keyword_len)) {
+        keyword = "if";
+        keyword_len = 2;
+    }
+
     for (size_t i = 0; i < NUM_COND_KEYWORDS; i++) {
         const struct CondKeyword *kw = &COND_KEYWORDS[i];
 
@@ -1276,6 +1662,14 @@ static bool try_scan_conditional(struct Scanner *scanner,
             .subsection_valid = valid_symbols[kw->subsection],
             .scriptlet_valid = valid_symbols[kw->scriptlet],
             .files_valid = valid_symbols[kw->files],
+            .around = valid_symbols[kw->scriptlet] ? AROUND_SCRIPT
+                      : valid_symbols[TEXT_MACRO_DEFINITION_START]
+                          ? AROUND_DESCRIPTION
+                          : AROUND_OTHER,
+            .files_ending_valid = valid_symbols[kw->files_ending] &&
+                                  !valid_symbols[ERROR_SENTINEL],
+            .description_ending_valid = valid_symbols[kw->description_ending] &&
+                                        !valid_symbols[ERROR_SENTINEL],
         };
 
         if (!ctx.top_valid && !ctx.subsection_valid && !ctx.scriptlet_valid &&
@@ -1284,8 +1678,18 @@ static bool try_scan_conditional(struct Scanner *scanner,
         }
 
         lexer->mark_end(lexer);
-        lexer->result_symbol =
-            select_conditional_token_type(scanner, lexer, &ctx);
+        enum LineOwner owner = OWNER_OTHER;
+        enum TokenType token =
+            select_conditional_token_type(scanner, lexer, &ctx, &owner);
+        if (token == ctx.top) {
+            if (owner == OWNER_FILES && ctx.files_ending_valid) {
+                token = kw->files_ending;
+            } else if (owner == OWNER_DESCRIPTION &&
+                       ctx.description_ending_valid) {
+                token = kw->description_ending;
+            }
+        }
+        lexer->result_symbol = token;
         return true;
     }
 
@@ -1332,6 +1736,98 @@ static bool try_scan_parametric_macro(TSLexer *lexer,
 }
 
 /**
+ * @brief Scan the end of a literal %, one that no macro can follow
+ *
+ * rpm keeps such a % as it is. The % must be consumed already. The token
+ * ends after it.
+ */
+static bool scan_lone_percent(TSLexer *lexer)
+{
+    /* No macro starts with these characters */
+    static const char literal[] = " \t\r\n.,:;/\\|&<>=)]}'\"$~+^`@?!";
+
+    if (!lexer->eof(lexer) &&
+        (lexer->lookahead > 127 || lexer->lookahead == 0 ||
+         !memchr(literal, (int)lexer->lookahead, sizeof(literal)))) {
+        return false;
+    }
+    lexer->mark_end(lexer);
+    if (lexer->lookahead == '?') {
+        /* A macro has a name after the ? or the ! */
+        advance(lexer);
+        if (lexer->lookahead == '!' || is_identifier_start(lexer->lookahead)) {
+            return false;
+        }
+    } else if (lexer->lookahead == '!') {
+        advance(lexer);
+        if (lexer->lookahead == '?' || is_identifier_start(lexer->lookahead)) {
+            return false;
+        }
+    }
+    lexer->result_symbol = LONE_PERCENT;
+    return true;
+}
+
+/**
+ * @brief Scan a quote that no other one closes on its line
+ *
+ * rpm does not read the quotes, so a value can have only one: 5" disk. The
+ * lines inside a macro, like in "%(foo \n bar)", count as the same line.
+ */
+static bool scan_lone_quote(TSLexer *lexer)
+{
+    int32_t depth = 0;
+    int32_t lines = 0;
+
+    advance(lexer);
+    lexer->mark_end(lexer);
+    while (!lexer->eof(lexer) && lines < MAX_MACRO_LINES) {
+        switch (lexer->lookahead) {
+        case '"':
+            return false;
+        case '%':
+            advance(lexer);
+            if (depth == 0 &&
+                (lexer->lookahead == '{' || lexer->lookahead == '(' ||
+                 lexer->lookahead == '[')) {
+                depth = 1;
+                advance(lexer);
+            }
+            continue;
+        case '{':
+        case '(':
+        case '[':
+            depth += depth > 0;
+            break;
+        case '}':
+        case ')':
+        case ']':
+            depth -= depth > 0;
+            break;
+        case '\\':
+            advance(lexer);
+            if (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+                continue;
+            }
+            break;
+        case '\n':
+            if (depth == 0) {
+                goto done;
+            }
+            lines++;
+            break;
+        default:
+            break;
+        }
+        advance(lexer);
+    }
+
+done:
+    lexer->result_symbol = LONE_QUOTE;
+    return true;
+}
+
+/**
  * @brief Consume '%' and read the following identifier
  *
  * Reads a percent-prefixed identifier from the lexer, consuming both the '%'
@@ -1354,30 +1850,13 @@ static bool try_scan_parametric_macro(TSLexer *lexer,
  * @param[out] id_len Actual length of the identifier
  * @return true if '%' followed by a valid identifier was found
  */
-/**
- * @brief Scans the end of a % that only blanks follow up to the end of the line
- *
- * rpm keeps such a % as it is. The % must be consumed already. The token
- * ends after it.
- */
-static bool scan_trailing_percent(TSLexer *lexer)
-{
-    lexer->mark_end(lexer);
-    while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
-        lexer->advance(lexer, false);
-    }
-    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
-        lexer->lookahead == '\r') {
-        lexer->result_symbol = TRAILING_PERCENT;
-        return true;
-    }
-    return false;
-}
-
 static bool consume_percent_and_identifier(TSLexer *lexer,
                                            char *id_buf,
                                            size_t buf_size,
-                                           size_t *id_len)
+                                           size_t *id_len,
+                                           bool mark_percent,
+                                           bool line_end_skipped,
+                                           uint32_t blanks)
 {
     *id_len = 0;
 
@@ -1386,6 +1865,15 @@ static bool consume_percent_and_identifier(TSLexer *lexer,
     }
 
     lexer->advance(lexer, false); /* consume '%' */
+
+    /* Only the zero-width marker before %define, %global or %undefine, at the
+     * start of a line, needs the end of the token before the % */
+    if (mark_percent ||
+        (lexer->lookahead != 'd' && lexer->lookahead != 'g' &&
+         lexer->lookahead != 'u') ||
+        (!line_end_skipped && lexer->get_column(lexer) != blanks + 1)) {
+        lexer->mark_end(lexer);
+    }
 
     if (!is_identifier_start(lexer->lookahead)) {
         return false;
@@ -1423,6 +1911,120 @@ static uint32_t skip_leading_whitespace(TSLexer *lexer)
         count++;
     }
     return count;
+}
+
+/**
+ * @brief Check if text follows the line of a macro in a %description
+ *
+ * "%name is a tool" is text when other text follows it. When a section or the
+ * end of the file follows, like after "%lang_package -n foo", the macro may
+ * expand to sections, and it ends the description. The lines of other macros
+ * don't tell, so the scan goes on after them.
+ */
+static bool text_follows(TSLexer *lexer)
+{
+    for (int lines = 0; lines < MAX_DESCRIPTION_LINES; lines++) {
+        while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+            advance(lexer);
+        }
+        while (is_space(lexer->lookahead)) {
+            advance(lexer);
+        }
+        if (lexer->eof(lexer) || lexer->lookahead == '#') {
+            return false;
+        }
+        if (lexer->lookahead != '%') {
+            return true;
+        }
+        advance(lexer);
+        if (lexer->lookahead == '{') {
+            /* A macro alone on its line, or the start of a text or a path */
+            while (!lexer->eof(lexer) && lexer->lookahead != '\n' &&
+                   lexer->lookahead != '}') {
+                advance(lexer);
+            }
+            if (lexer->lookahead != '}') {
+                return false;
+            }
+            advance(lexer);
+            if (!is_space(lexer->lookahead) && !lexer->eof(lexer)) {
+                return true;
+            }
+            continue;
+        }
+        char keyword[64];
+        size_t len = 0;
+        while (is_identifier_char(lexer->lookahead)) {
+            if (len < sizeof(keyword)) {
+                keyword[len++] = (char)lexer->lookahead;
+            }
+            advance(lexer);
+        }
+        /* The macro may start a %files too: %doc is one of its files */
+        if (is_keyword(keyword, len) || is_alt_if_keyword(keyword, len) ||
+            is_files_keyword(keyword, len)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief Check if a closing brace follows for the macro expansion around
+ *
+ * rpm reads the next lines until the braces are balanced, and a backslash
+ * escapes the character after it.
+ */
+static bool macro_closes(TSLexer *lexer)
+{
+    uint32_t depth = 0;
+
+    for (int lines = 0; lines < MAX_MACRO_LINES && !lexer->eof(lexer);) {
+        if (lexer->lookahead == '\\') {
+            lexer->advance(lexer, false);
+        } else if (lexer->lookahead == '{') {
+            depth++;
+        } else if (lexer->lookahead == '}' && depth-- == 0) {
+            return true;
+        }
+        if (lexer->lookahead == '\n') {
+            lines++;
+        }
+        lexer->advance(lexer, false);
+    }
+    return false;
+}
+
+/**
+ * @brief Scan a section at the start of one of the next lines
+ *
+ * Only blank lines can be before it.
+ */
+static bool scan_next_section(TSLexer *lexer)
+{
+    bool line_start = false;
+    while (is_space(lexer->lookahead)) {
+        line_start = lexer->lookahead == '\n';
+        lexer->advance(lexer, true);
+    }
+    char keyword[64];
+    size_t len = 0;
+    if (!line_start || !consume_percent_and_identifier(lexer,
+                                                       keyword,
+                                                       sizeof(keyword),
+                                                       &len,
+                                                       true,
+                                                       true,
+                                                       0)) {
+        return false;
+    }
+    const struct SectionKeyword *kw = lookup_section_keyword(keyword, len);
+    if (kw == NULL || !ends_name(lexer)) {
+        return false;
+    }
+    lexer->mark_end(lexer);
+    lexer->result_symbol = kw->token;
+    return true;
 }
 
 /**
@@ -1496,6 +2098,18 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
     bool line_end_skipped = false;
     uint32_t blanks = 0;
     bool skipped_whitespace = false;
+    bool percent_read = false;
+
+    /* A macro after blanks, on the same line, and not during error recovery */
+    if (valid_symbols[SAME_LINE] &&
+        !(valid_symbols[EXPAND_CODE] && valid_symbols[SCRIPT_CODE])) {
+        blanks = skip_leading_whitespace(lexer);
+        if (lexer->lookahead == '%') {
+            lexer->mark_end(lexer);
+            lexer->result_symbol = SAME_LINE;
+            return true;
+        }
+    }
 
     if (!valid_symbols[EXPAND_CODE] && !valid_symbols[SCRIPT_CODE]) {
         /*
@@ -1512,16 +2126,16 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
         }
 
         /*
-         * A macro expansion like %{name} ends on its line. This code does not
-         * run during error recovery, where every token is valid, EXPAND_CODE
+         * Inside a macro expansion like %{name}. This code does not run
+         * during error recovery, where every token is valid, EXPAND_CODE
          * included.
          */
         bool in_macro = valid_symbols[MACRO_CLOSE];
 
         /*
-         * Inside such an expansion, the scanner emits the line end where the
-         * grammar does not expect it. The error then stays on the line,
-         * instead of taking the next lines as arguments.
+         * When no brace closes such an expansion, the scanner emits the line
+         * end where the grammar does not expect it. The error then stays on
+         * the line, instead of taking the next lines as arguments.
          */
         bool emit_newline = valid_symbols[NEWLINE] || in_macro;
 
@@ -1531,7 +2145,9 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                     /* Emit newline token */
                     lexer->advance(lexer, false);
                     lexer->mark_end(lexer);
-                    lexer->result_symbol = NEWLINE;
+                    lexer->result_symbol = in_macro && macro_closes(lexer)
+                                               ? MACRO_LINE_END
+                                               : NEWLINE;
                     return true;
                 }
                 /* Skip newline as whitespace */
@@ -1543,7 +2159,9 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                         lexer->advance(lexer, false);
                     }
                     lexer->mark_end(lexer);
-                    lexer->result_symbol = NEWLINE;
+                    lexer->result_symbol = in_macro && macro_closes(lexer)
+                                               ? MACRO_LINE_END
+                                               : NEWLINE;
                     return true;
                 }
                 /* Skip carriage return as whitespace */
@@ -1556,12 +2174,49 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
             skipped_whitespace = true;
         }
 
+        /* Inside a macro expansion, an escaped line end is like the others */
+        if (in_macro && lexer->lookahead == '\\') {
+            lexer->advance(lexer, false);
+            if (lexer->lookahead == '\r') {
+                lexer->advance(lexer, false);
+            }
+            if (lexer->lookahead != '\n') {
+                return false;
+            }
+            lexer->advance(lexer, false);
+            lexer->mark_end(lexer);
+            lexer->result_symbol =
+                macro_closes(lexer) ? MACRO_LINE_END : NEWLINE;
+            return true;
+        }
+
         if (in_macro && lexer->lookahead == '}') {
             lexer->advance(lexer, false);
             lexer->mark_end(lexer);
             lexer->result_symbol = MACRO_CLOSE;
             return true;
         }
+
+        /*
+         * rpm does not need a newline after the last line, so the end of the
+         * file ends it with an empty token. The scanner emits it only once:
+         * the grammar accepts any number of empty lines in a script.
+         */
+        if (valid_symbols[NEWLINE] && !scanner->last_line_ended &&
+            lexer->eof(lexer) && lexer->get_column(lexer) > 0) {
+            scanner->last_line_ended = true;
+            lexer->mark_end(lexer);
+            lexer->result_symbol = NEWLINE;
+            return true;
+        }
+    }
+
+    /*
+     * During error recovery, a section after a line end ends the error. The
+     * lexer would only read its %, which may fit in the unfinished line.
+     */
+    if (valid_symbols[ERROR_SENTINEL] && is_space(lexer->lookahead)) {
+        return scan_next_section(lexer);
     }
 
     /*
@@ -1589,8 +2244,13 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
         valid_symbols[TEXT_MACRO_DEFINITION_START] &&
         !(valid_symbols[EXPAND_CODE] && valid_symbols[SCRIPT_CODE]);
 
+    /* The code inside %{expand:...} and %(...) has no sections */
+    bool percent_valid = valid_symbols[PERCENT] &&
+                         !valid_symbols[EXPAND_CODE] &&
+                         !valid_symbols[SCRIPT_CODE];
+
     if (conditionals_valid || parametric_valid || sections_valid ||
-        text_define_valid) {
+        text_define_valid || percent_valid) {
         /*
          * Determine if parametric macros should match in this context.
          *
@@ -1609,6 +2269,7 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
 
         if (lexer->lookahead == '%') {
             lexer->mark_end(lexer);
+            percent_read = true;
 
             char keyword[64];
             size_t keyword_len = 0;
@@ -1616,7 +2277,10 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
             if (consume_percent_and_identifier(lexer,
                                                keyword,
                                                sizeof(keyword),
-                                               &keyword_len)) {
+                                               &keyword_len,
+                                               !text_define_valid,
+                                               line_end_skipped,
+                                               blanks)) {
                 bool text_define =
                     text_define_valid &&
                     (strequal("define", keyword, keyword_len) ||
@@ -1627,18 +2291,31 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                     conditionals_valid && is_cond_keyword(keyword, keyword_len);
 
                 /*
+                 * A line of a changelog entry that starts with blanks
+                 * continues the entry, even with a macro. The sentinel is
+                 * valid during error recovery too.
+                 */
+                bool changelog_text = valid_symbols[CHANGELOG_LINE] &&
+                                      !valid_symbols[ERROR_SENTINEL] &&
+                                      blanks > 0;
+
+                /*
                  * rpm reads a conditional only at the start of a line, after
                  * blanks. Elsewhere, %if is text, like an unknown macro. The
                  * same goes for a macro definition inside text.
                  *
                  * After a call to get_column, tree-sitter parses the token
                  * again when an edit moves it on its line. The scanner thus
-                 * calls it only for these keywords, and only when it skipped
-                 * no line end. The lexer is after the keyword here, so the
-                 * column includes the % and the keyword.
+                 * calls it only for these keywords and for the macros with
+                 * arguments in text, and only when it skipped no line end. The
+                 * lexer is after the keyword here, so the column includes the %
+                 * and the keyword.
                  */
+                bool parametric = parametric_valid && allow_parametric &&
+                                  is_horizontal_space(lexer->lookahead);
                 bool line_start =
-                    (text_define || conditional) &&
+                    (text_define || conditional ||
+                     (parametric && text_define_valid)) &&
                     (line_end_skipped ||
                      lexer->get_column(lexer) == blanks + 1 + keyword_len);
 
@@ -1659,6 +2336,23 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                     }
                 }
 
+                /* rpm reads a section only at the start of a line, without
+                 * blanks before it, and when a blank or a line end follows its
+                 * name */
+                if (valid_symbols[SECTION_TEXT] &&
+                    !valid_symbols[ERROR_SENTINEL] &&
+                    ((is_section_keyword(keyword, keyword_len) &&
+                      (blanks > 0 || !ends_name(lexer) ||
+                       (!line_end_skipped &&
+                        lexer->get_column(lexer) > 1 + keyword_len))) ||
+                     (strequal("undefine", keyword, keyword_len) &&
+                      !line_end_skipped &&
+                      lexer->get_column(lexer) > blanks + 1 + keyword_len))) {
+                    lexer->mark_end(lexer);
+                    lexer->result_symbol = SECTION_TEXT;
+                    return true;
+                }
+
                 /* Try section token (with word boundary check) */
                 if (sections_valid && !is_identifier_char(lexer->lookahead)) {
                     const struct SectionKeyword *kw =
@@ -1670,25 +2364,58 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
                     }
                 }
 
-                /* Try parametric macro */
-                if (parametric_valid) {
-                    if (try_scan_parametric_macro(lexer,
-                                                  allow_parametric,
-                                                  keyword,
-                                                  keyword_len)) {
+                /*
+                 * Try parametric macro. In a %description, it is a macro in
+                 * the text, unless it is a line after the text.
+                 */
+                if (parametric_valid && !changelog_text &&
+                    (!text_define_valid || line_start) &&
+                    try_scan_parametric_macro(lexer,
+                                              allow_parametric,
+                                              keyword,
+                                              keyword_len)) {
+                    /* The tags after %package_start are not text */
+                    if (!text_define_valid ||
+                        strncmp(keyword, "package", 7) == 0 ||
+                        !text_follows(lexer)) {
                         return true;
                     }
+                    /* The lexer would read a section in %post_service */
+                    lexer->result_symbol = SECTION_TEXT;
+                    return valid_symbols[SECTION_TEXT] &&
+                           starts_like_keyword(keyword, keyword_len);
                 }
-            } else if (keyword_len == 0 && valid_symbols[TRAILING_PERCENT]) {
-                return scan_trailing_percent(lexer);
+
+                /* A macro, not a section: the grammar reads its name next */
+                if (percent_valid &&
+                    starts_like_keyword(keyword, keyword_len)) {
+                    /* The end of the token is before the % of these macros */
+                    bool marker =
+                        text_define_valid &&
+                        (keyword[0] == 'd' || keyword[0] == 'g' ||
+                         keyword[0] == 'u') &&
+                        (line_end_skipped ||
+                         lexer->get_column(lexer) == blanks + 1 + keyword_len);
+                    lexer->result_symbol =
+                        marker ? TEXT_MACRO_DEFINITION_START : PERCENT;
+                    return true;
+                }
+            } else if (keyword_len == 0 && valid_symbols[LONE_PERCENT]) {
+                return scan_lone_percent(lexer);
             }
         }
     }
 
-    /* A % that only blanks follow up to the end of the line, in text */
-    if (valid_symbols[TRAILING_PERCENT] && lexer->lookahead == '%') {
+    if (valid_symbols[LONE_QUOTE] && !valid_symbols[ERROR_SENTINEL] &&
+        !percent_read && lexer->lookahead == '"') {
+        return scan_lone_quote(lexer);
+    }
+
+    /* A literal %, unless the code above has read a % and a name already */
+    if (valid_symbols[LONE_PERCENT] && !percent_read &&
+        lexer->lookahead == '%') {
         lexer->advance(lexer, false);
-        return scan_trailing_percent(lexer);
+        return scan_lone_percent(lexer);
     }
 
     /*
@@ -1754,15 +2481,16 @@ rpmspec_scan(struct Scanner *scanner, TSLexer *lexer, const bool *valid_symbols)
  */
 static inline unsigned rpmspec_serialize(struct Scanner *scanner, char *buffer)
 {
-    /* Serialize the lookahead cache (2 bytes) */
-    if (2 > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    /* Serialize the lookahead cache, and the end of the last line */
+    if (3 > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
         return 0;
     }
 
     buffer[0] = scanner->lookahead_cache_valid ? 1 : 0;
     buffer[1] = scanner->lookahead_has_section ? 1 : 0;
+    buffer[2] = scanner->last_line_ended ? 1 : 0;
 
-    return 2;
+    return 3;
 }
 
 /**
@@ -1783,14 +2511,15 @@ static inline void rpmspec_deserialize(struct Scanner *scanner,
     /* Clear cache by default */
     scanner->lookahead_cache_valid = false;
     scanner->lookahead_has_section = false;
+    scanner->last_line_ended = false;
 
-    if (length < 2) {
+    if (length < 3) {
         return;
     }
 
-    /* Deserialize the lookahead cache */
     scanner->lookahead_cache_valid = buffer[0] != 0;
     scanner->lookahead_has_section = buffer[1] != 0;
+    scanner->last_line_ended = buffer[2] != 0;
 }
 
 /**
