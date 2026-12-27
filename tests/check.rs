@@ -64,3 +64,26 @@ fn nothing_to_check_is_a_failure() {
     assert_eq!(check(&dir, &["empty"]).0, 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_findings_are_printed_for_reviewdog() {
+    let dir = directory("rdjsonl");
+    // The columns are in bytes.
+    let text = "Name: old\nRequires: b, \u{e9}, b\n%description\nd\n";
+    std::fs::write(dir.join("old/old.spec"), text).unwrap();
+    let (code, found) = check(&dir, &["--format", "rdjsonl", "bad"]);
+    let found: serde_json::Value = serde_json::from_str(&found.join("")).unwrap();
+    assert_eq!((code, &found["severity"]), (1, &"ERROR".into()));
+    assert_eq!(found["code"]["value"], "duplicate-number");
+    assert_eq!(found["location"]["path"], "bad/bad.spec");
+    assert_eq!(found["location"]["range"]["start"], serde_json::json!({"line": 3, "column": 1}));
+    let (_, found) = check(&dir, &["--format", "rdjsonl", "old"]);
+    let found: serde_json::Value = serde_json::from_str(&found.join("")).unwrap();
+    let range = serde_json::json!({
+        "start": {"line": 2, "column": 18},
+        "end": {"line": 2, "column": 19},
+    });
+    assert_eq!(found["location"]["range"], range);
+    assert_eq!(check(&dir, &["--format", "xml", "bad"]).0, 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

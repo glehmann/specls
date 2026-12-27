@@ -321,6 +321,28 @@ curl/curl.spec:31:1: hint: unused-macro %{with_http3}
 The command fails when it finds an error, like this missing package. Add `--strict` to fail on warnings too. To accept a
 finding, pass its code to `--ignore`, like `--ignore unused-macro`.
 
+To see the findings as comments on a pull request, give them to [reviewdog](https://github.com/reviewdog/reviewdog),
+which only comments on the lines that the pull request changes. In a GitHub workflow that installs specls and
+[reviewdog](https://github.com/reviewdog/action-setup):
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  # ...
+  - run: |
+      specls check --container registry.fedoraproject.org/fedora:45 --format rdjsonl > findings || [ $? = 1 ]
+      reviewdog -f=rdjsonl -name=specls -reporter=github-pr-review -fail-level=error < findings
+    env:
+      REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The job fails when a changed line has an error, or when specls can't check the specs, which `[ $? = 1 ]` tells from the
+errors it finds in the other lines.
+
+For GitLab, use `-reporter=gitlab-mr-discussion`, and the token that reviewdog's documentation describes.
+
 Pass files or directories to check a subset, for example `specls check curl/curl.spec`. Stay at the repository root
 so dependency checks can still find packages built by the other specs.
 
@@ -332,7 +354,7 @@ See [exit codes and output](docs/diagnostics.md#checking-specs-without-an-editor
 ## Options
 
 ```
-specls check [--strict] [OPTIONS] [PATH]...
+specls check [--strict] [--format text|rdjsonl] [OPTIONS] [PATH]...
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
        [--rpmlint-config PATH] [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
        [--no-shellcheck] [--no-checks] [--ignore CODE]... [--expand | --no-expand]
@@ -354,6 +376,7 @@ specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
 | `--macro-cache DIR` | Copy RPM macro files to `DIR` so your editor can open them with Go to Definition. |
 | `--spec-doc FILE` | Use `FILE`, a copy of RPM's `spec.md`, for hover help. By default, specls uses [RPM's manual](#rpms-manual). |
 | `--strict` | Make `specls check` fail on warnings too. |
+| `--format FORMAT` | Have `specls check` print `text`, the default, or `rdjsonl`, the JSON lines of reviewdog. |
 | `--version` | Print the specls version and exit. |
 
 By default, specls asks RPM to expand macros if you're in a container or using rpmlint or rpmcrab.

@@ -3,22 +3,37 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Context, Result, bail};
-use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
+use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position};
+use serde_json::{Value, json};
 
 use crate::lint::{self, Job};
 use crate::repos::Repos;
 use crate::workspace::Workspace;
 use crate::{conditions, container, links};
 
+/// How the findings are printed.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Format {
+    #[default]
+    Text,
+    /// The JSON lines of reviewdog, which comments the changes on GitHub, GitLab and others.
+    Rdjsonl,
+}
+
 /// Checks the specs `paths`, and those of the directories in it, by default the current one, and
-/// prints their findings. The dependencies are also looked for in the specs of the current
+/// prints their findings as `format`. The dependencies are also looked for in the specs of the current
 /// directory, as an editor started there does. Returns whether there is no error, nor any warning
 /// with `strict`.
-pub fn run(paths: &[PathBuf], strict: bool, mut options: crate::Options) -> Result<bool> {
+pub fn run(
+    paths: &[PathBuf],
+    strict: bool,
+    format: Format,
+    mut options: crate::Options,
+) -> Result<bool> {
     if let Some(message) = crate::missing_tools(&mut options) {
         eprintln!("{message}");
     }
@@ -54,8 +69,13 @@ pub fn run(paths: &[PathBuf], strict: bool, mut options: crate::Options) -> Resu
         crate::filter(&mut diagnostics, &options.ignore);
         diagnostics.retain(|d| code(d) != conditions::INACTIVE);
         diagnostics.sort_by_key(|d| d.range.start);
-        let path = links::uri_path(&uri).unwrap_or_default();
-        let path = path.strip_prefix(&cwd).unwrap_or(&path);
+        let file = links::uri_path(&uri).unwrap_or_default();
+        let path = file.strip_prefix(&cwd).unwrap_or(&file);
+        let text = match format {
+            Format::Text => String::new(),
+            Format::Rdjsonl => std::fs::read_to_string(&file).unwrap_or_default(),
+        };
+        let lines: Vec<&str> = text.split('\n').collect();
         for diagnostic in &diagnostics {
             match diagnostic.severity {
                 Some(DiagnosticSeverity::ERROR) => errors.set(errors.get() + 1),
@@ -63,7 +83,12 @@ pub fn run(paths: &[PathBuf], strict: bool, mut options: crate::Options) -> Resu
                 _ => {}
             }
             // Without a panic when the reader leaves, like head.
-            let _ = writeln!(std::io::stdout(), "{}", line(path, diagnostic));
+            let _ = match format {
+                Format::Text => writeln!(std::io::stdout(), "{}", line(path, diagnostic)),
+                Format::Rdjsonl => {
+                    writeln!(std::io::stdout(), "{}", rdjsonl(path, &lines, diagnostic))
+                }
+            };
         }
         checked.set(checked.get() + 1);
     };
@@ -109,4 +134,35 @@ fn line(path: &Path, diagnostic: &Diagnostic) -> String {
     let message = diagnostic.message.split_whitespace().collect::<Vec<_>>().join(" ");
     let (row, column) = (start.line + 1, start.character + 1);
     format!("{}:{row}:{column}: {severity}: {message}", path.display())
+}
+
+/// `diagnostic`, on a spec of `lines`, in the format of reviewdog, whose columns are in bytes:
+/// https://github.com/reviewdog/reviewdog/tree/master/proto/rdf
+fn rdjsonl(path: &Path, lines: &[&str], diagnostic: &Diagnostic) -> Value {
+    let position = |p: Position| {
+        let line = lines.get(p.line as usize).copied().unwrap_or_default();
+        let mut units = 0;
+        let before = line.chars().take_while(|c| {
+            units += c.len_utf16();
+            units <= p.character as usize
+        });
+        json!({"line": p.line + 1, "column": before.map(char::len_utf8).sum::<usize>() + 1})
+    };
+    json!({
+        "message": diagnostic.message,
+        "location": {
+            "path": path.to_string_lossy().replace(MAIN_SEPARATOR, "/"),
+            "range": {
+                "start": position(diagnostic.range.start),
+                "end": position(diagnostic.range.end),
+            },
+        },
+        "severity": match diagnostic.severity {
+            Some(DiagnosticSeverity::ERROR) => "ERROR",
+            Some(DiagnosticSeverity::WARNING) => "WARNING",
+            _ => "INFO",
+        },
+        "source": {"name": diagnostic.source},
+        "code": {"value": code(diagnostic)},
+    })
 }

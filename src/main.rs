@@ -87,7 +87,7 @@ unsafe extern "C" {
 const RPMSPEC: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_rpmspec) };
 
 const USAGE: &str = "usage: specls [OPTIONS]
-       specls check [--strict] [OPTIONS] [PATH]...
+       specls check [--strict] [--format text|rdjsonl] [OPTIONS] [PATH]...
 
 specls serves an editor. specls check prints the findings of the specs PATH,
 and of those in the directories PATH, by default the current one. It exits
@@ -151,6 +151,9 @@ options:      [--macro-cache DIR] [--spec-doc FILE]
                      repositories, at the first run, which a run in a
                      terminal does alone
   --strict           have specls check exit with 1 for a warning too
+  --format text|rdjsonl
+                     how specls check prints the findings: a line of text for
+                     each, by default, or the JSON lines of reviewdog
   --version          print the version of specls and exit";
 
 /// What a spec holds, for the requests on the whole workspace.
@@ -303,6 +306,7 @@ fn run() -> Result<ExitCode> {
     // The specs and the directories to check, instead of serving an editor.
     let mut check = args.next_if(|arg| *arg == "check").map(|_| Vec::new());
     let mut strict = false;
+    let mut format = check::Format::default();
     let mut linter = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().map(PathBuf::from).ok_or_else(|| anyhow!(USAGE));
@@ -316,6 +320,13 @@ fn run() -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             "--strict" if check.is_some() => strict = true,
+            "--format" if check.is_some() => {
+                format = match value()?.to_str() {
+                    Some("text") => check::Format::Text,
+                    Some("rdjsonl") => check::Format::Rdjsonl,
+                    _ => return Err(anyhow!(USAGE)),
+                }
+            }
             "--linter" => {
                 linter = Some(match value()?.to_str() {
                     Some("rpmcrab") => lint::Linter::Rpmcrab,
@@ -362,7 +373,7 @@ fn run() -> Result<ExitCode> {
                     args.push(arg.clone());
                     args.extend(rest.next().map(|path| container::inner(path.as_ref())));
                 }
-                "--linter" | "--ignore" => {
+                "--linter" | "--ignore" | "--format" => {
                     args.push(arg.clone());
                     args.extend(rest.next().cloned());
                 }
@@ -388,7 +399,7 @@ fn run() -> Result<ExitCode> {
         };
     }
     if let Some(paths) = check {
-        let passed = check::run(&paths, strict, options)?;
+        let passed = check::run(&paths, strict, format, options)?;
         return Ok(if passed { ExitCode::SUCCESS } else { ExitCode::FAILURE });
     }
     let (connection, io_threads) = Connection::stdio();

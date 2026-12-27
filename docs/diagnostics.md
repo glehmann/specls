@@ -187,6 +187,11 @@ Each finding is on its own line, as `path:line:column: severity: message`, where
 `info` or `hint`. The message starts with the code that `--ignore` takes. The branches that the build skips are no
 findings. The summary, and the tools that specls doesn't find, go to the standard error.
 
+With `--format rdjsonl`, each line is a finding in the
+[JSON format of reviewdog](https://github.com/reviewdog/reviewdog/tree/master/proto/rdf), which
+[comments pull requests](../README.md#checking-specs-in-ci) with it. Its columns are in bytes, and the hints become
+`INFO`.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The specs have no error, and with `--strict`, no warning either. |
