@@ -110,6 +110,9 @@ Other actions:
   again.
 - **Replace an old license name**: with the cursor on `GPLv2` in a `License` tag, specls writes `GPL-2.0-only`. For a
   name that may mean several licenses, like `LGPL` or `BSD`, it offers each of them.
+- **Sort the dependencies**: with the cursor on a `BuildRequires`, a `Requires` or another dependency, specls sorts the
+  lines of the same tag around it by their name. It moves whole lines, and leaves them as they are written. The lines to
+  sort end at a comment, an empty line, a conditional or another tag.
 - **Declare the patches**: specls adds the patch files that the spec doesn't declare, with the next numbers, after the
   last `Patch` tag.
 - **Remove an unused macro**: specls removes the lines of a definition that `unused-macro` reports.

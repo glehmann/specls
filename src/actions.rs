@@ -45,6 +45,7 @@ pub fn actions(
         .map(CodeActionOrCommand::CodeAction)
         .collect();
     actions.extend(replace_licenses(doc, range).map(CodeActionOrCommand::CodeAction));
+    actions.extend(sort_dependencies(doc, range).map(CodeActionOrCommand::CodeAction));
     actions.extend(declare_patches(doc).map(CodeActionOrCommand::CodeAction));
     let (date, packager) = (today(), packager(doc));
     actions.extend(changelog_entry(doc, &date, &packager).map(CodeActionOrCommand::CodeAction));
@@ -216,6 +217,50 @@ fn replace_licenses(doc: &Document, range: Range) -> impl Iterator<Item = CodeAc
             is_preferred: Some(only),
             ..Default::default()
         })
+    })
+}
+
+/// Sort the lines of the tag of dependencies at the start of `range`, like `BuildRequires`, by
+/// their dependency. They end at the first line that is not of the same tag, like a comment.
+fn sort_dependencies(doc: &Document, range: Range) -> Option<CodeAction> {
+    let key = |row: usize| {
+        let line = doc.line(row);
+        let start = doc.offset(Position::new(row as u32, 0)) + line.len() - line.trim_start().len();
+        let node = doc.tree.root_node().descendant_for_byte_range(start, start)?;
+        let tag = std::iter::successors(Some(node), tree_sitter::Node::parent)
+            .find(|n| n.kind() == "dependency_tag" && n.start_byte() == start)?;
+        // A dependency can continue on the next line, in a macro.
+        let alone = tag.parent()?.end_byte() <= start + line.trim_start().len() + 1;
+        let (name, value) = line.split_once(':')?;
+        (alone && !line.ends_with('\\'))
+            .then(|| (name.trim().to_lowercase(), value.trim().to_lowercase()))
+    };
+    let row = range.start.line as usize;
+    // The grammar also reads tags in the text of the descriptions.
+    if !matches!(crate::warnings::sections(&doc.text).get(row)?.0, "" | "package") {
+        return None;
+    }
+    let (tag, _) = key(row)?;
+    let same = |&r: &usize| key(r).is_some_and(|(t, _)| t == tag);
+    let first = (0..row).rev().take_while(same).last().unwrap_or(row);
+    let last = (row + 1..doc.line_count()).take_while(same).last().unwrap_or(row);
+    let mut rows: Vec<usize> = (first..=last).collect();
+    rows.sort_by_cached_key(|&r| key(r));
+    if rows.is_sorted() {
+        return None;
+    }
+    let bytes = doc.offset(Position::new(first as u32, 0))
+        ..doc.offset(Position::new(last as u32, u32::MAX));
+    let text = rows.into_iter().map(|r| doc.line(r)).collect::<Vec<_>>().join("\n");
+    let name = doc.line(row).split(':').next()?.trim();
+    Some(CodeAction {
+        title: format!("Sort these {name}"),
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(WorkspaceEdit::new(HashMap::from([(
+            doc.uri.clone(),
+            vec![TextEdit::new(doc.range(bytes), text)],
+        )]))),
+        ..Default::default()
     })
 }
 
@@ -614,6 +659,52 @@ mod tests {
                 ("Remove the unneeded %defattr".to_string(), line(4)),
             ]
         );
+    }
+
+    #[test]
+    fn dependencies_are_sorted_up_to_another_line() {
+        let text = "\
+Name: foo
+BuildRequires: a
+# With a comment.
+BuildRequires:  zlib-devel >= 1.2
+buildrequires: pkgconfig(x11)
+BuildRequires:  Bison, awk
+BuildRequires:\tgcc
+Requires: b
+Requires: a
+%if 1
+Requires(post): d
+Requires(post): c
+%endif
+BuildArch: noarch
+%description
+Requires: b
+Requires: a
+%package doc
+Requires: b
+Requires: a
+";
+        let d = doc(text);
+        let sorted = |row| {
+            let at = Position::new(row, 3);
+            let action = sort_dependencies(&d, Range::new(at, at))?;
+            let edits = action.edit.unwrap().changes.unwrap().remove(&d.uri).unwrap();
+            let range = edits[0].range;
+            Some((action.title, range.start.line, range.end.line, edits[0].new_text.clone()))
+        };
+        let build = "BuildRequires:  Bison, awk\nBuildRequires:\tgcc\n\
+            buildrequires: pkgconfig(x11)\nBuildRequires:  zlib-devel >= 1.2";
+        for row in [3, 5, 6] {
+            assert_eq!(sorted(row), Some(("Sort these BuildRequires".into(), 3, 6, build.into())));
+        }
+        let run = Some(("Sort these Requires".into(), 7, 8, "Requires: a\nRequires: b".into()));
+        assert_eq!(sorted(7), run);
+        assert_eq!(sorted(10).map(|s| (s.1, s.2)), Some((10, 11)));
+        assert_eq!(sorted(18).map(|s| (s.1, s.2)), Some((18, 19)));
+        for row in [0, 1, 2, 9, 13, 15, 16] {
+            assert_eq!(sorted(row), None, "{row}");
+        }
     }
 
     #[test]
