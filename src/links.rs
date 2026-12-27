@@ -1,4 +1,5 @@
-//! Document links: sources and patches to their local files, URLs to the web.
+//! Document links: sources and patches to their local files, URLs to the web, and the bugs and
+//! vulnerabilities of the changelog and the comments to their page.
 //!
 //! Link targets often hold macros. rpm never expands them (that could run the
 //! spec's code): only the spec's own simple macros and tag values are
@@ -71,9 +72,83 @@ pub fn links(doc: &Document) -> Vec<DocumentLink> {
         } else if cursor.goto_parent() {
             visit = false;
         } else {
-            return links;
+            break;
         }
     }
+    links.extend(references(doc));
+    links
+}
+
+/// The trackers whose references are sure, like `rhbz#123`: their prefix, the fewest digits of
+/// their numbers, and the address that a number ends.
+const TRACKERS: &[(&str, usize, &str)] = &[
+    ("XSA-", 1, "https://xenbits.xen.org/xsa/advisory-"),
+    ("rhbz#", 1, "https://bugzilla.redhat.com/show_bug.cgi?id="),
+    ("bsc#", 1, "https://bugzilla.suse.com/show_bug.cgi?id="),
+    ("bnc#", 1, "https://bugzilla.suse.com/show_bug.cgi?id="),
+    ("boo#", 1, "https://bugzilla.opensuse.org/show_bug.cgi?id="),
+    ("mga#", 1, "https://bugs.mageia.org/show_bug.cgi?id="),
+    // With fewer digits, it is a version of the distribution, like RHEL-10.
+    ("RHEL-", 3, "https://issues.redhat.com/browse/RHEL-"),
+];
+
+/// The links of the bugs and vulnerabilities that the changelog and the comments name.
+fn references(doc: &Document) -> Vec<DocumentLink> {
+    let sections = crate::warnings::sections(&doc.text);
+    let mut links = Vec::new();
+    let mut offset = 0;
+    for (line, (section, _)) in doc.text.split('\n').zip(sections) {
+        if section == "changelog" || line.trim_start().starts_with('#') {
+            let mut end = 0;
+            for (i, _) in line.char_indices() {
+                if i < end || line[..i].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                    continue;
+                }
+                let Some((len, url)) = reference(&line[i..]) else { continue };
+                end = i + len;
+                links.push(DocumentLink {
+                    range: doc.range(offset + i..offset + end),
+                    target: url.parse().ok(),
+                    tooltip: None,
+                    data: None,
+                });
+            }
+        }
+        offset += line.len() + 1;
+    }
+    links
+}
+
+/// The length of the reference that starts `text`, and the address of its page.
+fn reference(text: &str) -> Option<(usize, String)> {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let after = |prefix: &str| {
+        let start = text.get(..prefix.len())?;
+        start.eq_ignore_ascii_case(prefix).then(|| &text[prefix.len()..])
+    };
+    let (len, url) = if let Some(rest) = after("CVE-") {
+        let number = rest.get(4..)?.strip_prefix('-')?;
+        if digits(rest) != 4 || digits(number) < 4 {
+            return None;
+        }
+        let len = "CVE-2024-".len() + digits(number);
+        (len, format!("https://www.cve.org/CVERecord?id={}", text[..len].to_uppercase()))
+    } else if let Some(rest) = after("GHSA-") {
+        let id = rest.get(.."xxxx-xxxx-xxxx".len())?;
+        let word = |w: &str| w.len() == 4 && w.bytes().all(|c| c.is_ascii_alphanumeric());
+        if !id.split('-').all(word) {
+            return None;
+        }
+        ("GHSA-".len() + id.len(), format!("https://github.com/advisories/GHSA-{id}"))
+    } else {
+        TRACKERS.iter().find_map(|(prefix, fewest, url)| {
+            let count = digits(after(prefix)?);
+            let len = prefix.len() + count;
+            (count >= *fewest).then(|| (len, format!("{url}{}", &text[prefix.len()..len])))
+        })?
+    };
+    let url = if url.contains("/xsa/") { format!("{url}.html") } else { url };
+    (!text[len..].starts_with(|c: char| c.is_ascii_alphanumeric())).then_some((len, url))
 }
 
 /// The value to link of a node, and whether it names a source or patch file.
@@ -331,5 +406,41 @@ Patch0: fix.patch
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bugs_and_vulnerabilities_link_to_their_page() {
+        let text = "\
+Name: foo-CVE-2024-0001
+# For cve-2024-12345: see (RHBZ#42), on RHEL-10
+# é XSA-400/CVE-2022-26356, XSA-401-fix, GHSA-jfh8-c2jp-5v3q and CVE-2024-12
+%build
+echo CVE-2024-0002
+%changelog
+* Tue Dec 15 2026 A <a@b> - 1-2
+- Fix rhbz#1234567, RHEL-1000, bsc#12a, xbsc#13, boo#14 and mga#15
+";
+        let uri: Uri = "file:///foo.spec".parse().unwrap();
+        let doc = Document::new(&mut parser(), uri, 1, text.into()).unwrap();
+        let found: Vec<(String, String)> = links(&doc)
+            .into_iter()
+            .map(|l| {
+                let bytes = doc.offset(l.range.start)..doc.offset(l.range.end);
+                (doc.text[bytes].to_string(), l.target.unwrap().as_str().to_string())
+            })
+            .collect();
+        let expected = [
+            ("cve-2024-12345", "https://www.cve.org/CVERecord?id=CVE-2024-12345"),
+            ("RHBZ#42", "https://bugzilla.redhat.com/show_bug.cgi?id=42"),
+            ("XSA-400", "https://xenbits.xen.org/xsa/advisory-400.html"),
+            ("CVE-2022-26356", "https://www.cve.org/CVERecord?id=CVE-2022-26356"),
+            ("XSA-401", "https://xenbits.xen.org/xsa/advisory-401.html"),
+            ("GHSA-jfh8-c2jp-5v3q", "https://github.com/advisories/GHSA-jfh8-c2jp-5v3q"),
+            ("rhbz#1234567", "https://bugzilla.redhat.com/show_bug.cgi?id=1234567"),
+            ("RHEL-1000", "https://issues.redhat.com/browse/RHEL-1000"),
+            ("boo#14", "https://bugzilla.opensuse.org/show_bug.cgi?id=14"),
+            ("mga#15", "https://bugs.mageia.org/show_bug.cgi?id=15"),
+        ];
+        assert_eq!(found, expected.map(|(a, b)| (a.to_string(), b.to_string())));
     }
 }

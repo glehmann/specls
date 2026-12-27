@@ -148,3 +148,5 @@ Other actions:
   local file, beside the spec or in `../SOURCES`, else to their URL. `URL`, `BugURL` and `VCS` link to the web. specls
   substitutes their simple macros, the one-line `%define` and `%global` values, and the tags rpm makes macros of, like
   `%{name}` and `%{version}`. A target with another macro gets no link.
+  In the changelog and the comments, the bugs and vulnerabilities link to their page: `CVE-2024-1234`, `GHSA-…`,
+  `XSA-400`, `rhbz#1234567`, `RHEL-1234`, SUSE's `bsc#`, `bnc#` and `boo#`, and Mageia's `mga#`.
