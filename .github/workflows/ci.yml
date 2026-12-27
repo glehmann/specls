@@ -134,8 +134,12 @@ jobs:
       - vscode
     runs-on: ubuntu-24.04
     steps:
-    - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-      run: exit 1
+    # A job that got no runner is neither a failure nor cancelled here.
+    - run: |
+        jq -c 'map_values(.result)' <<< "$NEEDS"
+        jq -e 'all(.result == "success")' <<< "$NEEDS"
+      env:
+        NEEDS: ${{ toJSON(needs) }}
 
   dependabot-auto-merge:
     needs: ci-ok
