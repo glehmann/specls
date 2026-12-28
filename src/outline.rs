@@ -30,6 +30,13 @@ pub fn section_kind(kind: &str) -> Option<SymbolKind> {
     })
 }
 
+/// Whether `node` is a section without its header: the lines after an `%endif`
+/// whose conditional holds the header.
+fn headless(doc: &Document, node: Node) -> bool {
+    ["files", "description"].contains(&node.kind())
+        && !doc.node_text(node).trim_start().starts_with(&format!("%{}", node.kind()))
+}
+
 /// The sections, each holding the macros it defines, and the macros defined
 /// outside any section. Conditionals are looked through.
 pub fn symbols(doc: &Document) -> Vec<DocumentSymbol> {
@@ -67,7 +74,7 @@ fn collect(doc: &Document, node: Node) -> Vec<DocumentSymbol> {
     let mut symbols = Vec::new();
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        if let Some(kind) = section_kind(child.kind()) {
+        if let Some(kind) = section_kind(child.kind()).filter(|_| !headless(doc, child)) {
             let header = doc.node_text(child).lines().next().unwrap_or_default().trim();
             symbols.push(symbol(doc, child, header.to_string(), None, kind, collect(doc, child)));
         } else if child.kind() == "macro_definition"
@@ -146,7 +153,7 @@ pub fn folding_ranges(doc: &Document) -> Vec<FoldingRange> {
                         Some((line, line))
                     }
                 };
-            } else if section_kind(node.kind()).is_some()
+            } else if (section_kind(node.kind()).is_some() && !headless(doc, node))
                 || matches!(
                     node.kind(),
                     "if_statement"
@@ -288,6 +295,15 @@ Summary: Devel
                 "%changelog 20-22",
             ]
         );
+    }
+
+    #[test]
+    fn the_lines_after_an_endif_are_no_section() {
+        let d = doc("%if 1\n%files\n/a\n%endif\n%{b}\n/c\n%define d 1\n/e\n");
+        assert_eq!(outline(&symbols(&d)), ["%files 1-2", "%d 6-6"]);
+        let ranges: Vec<_> =
+            folding_ranges(&d).iter().map(|r| (r.start_line, r.end_line)).collect();
+        assert_eq!(ranges, [(0, 3), (1, 2)]);
     }
 
     #[test]
