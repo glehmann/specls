@@ -176,7 +176,7 @@ fn tag_macro(name: &str) -> Option<TagMacro> {
 }
 
 /// The nodes of the document, in document order.
-fn nodes(doc: &Document) -> impl Iterator<Item = Node<'_>> {
+pub fn nodes(doc: &Document) -> impl Iterator<Item = Node<'_>> {
     let mut cursor = doc.tree.walk();
     let mut next = Some(cursor.node());
     std::iter::from_fn(move || {

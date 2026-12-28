@@ -52,6 +52,45 @@ pub const SYNTAX: &str = "syntax-error";
 /// errors, like an `%if` without `%endif`: warnings, as the parser may be
 /// wrong where rpm is not.
 pub fn syntax(doc: &Document) -> Vec<Diagnostic> {
+    let mut found = parse_errors(doc);
+    for (at, option) in missing_arguments(doc) {
+        // The parser rejects some of these lines too.
+        if !found.iter().any(|d| d.range.start.line == at.start.line) {
+            found.push(warning(at, SYNTAX, &format!("missing argument of `{option}`")));
+        }
+    }
+    found
+}
+
+/// The options without their argument at the end of the `%setup`, `%patch`,
+/// `%autosetup` and `%autopatch` lines, like `%patch -P`, which rpm rejects.
+fn missing_arguments(doc: &Document) -> Vec<(Range, &str)> {
+    let mut found = Vec::new();
+    for node in macros::nodes(doc) {
+        // The letters of the options that take an argument.
+        let letters = match node.kind() {
+            "setup_macro" => "abn",
+            "patch_macro" => "bdFopPz",
+            "autosetup_macro" => "abnpS",
+            "autopatch_macro" => "mMp",
+            _ => continue,
+        };
+        let text = doc.node_text(node);
+        let mut words = text.split_whitespace().skip(1);
+        while let Some(word) = words.next() {
+            let Some(options) = word.strip_prefix('-') else { continue };
+            if options.find(|c| letters.contains(c)).is_some_and(|i| i + 1 == options.len())
+                && words.next().is_none()
+            {
+                let start = node.start_byte() + word.as_ptr() as usize - text.as_ptr() as usize;
+                found.push((doc.range(start..start + word.len()), word));
+            }
+        }
+    }
+    found
+}
+
+fn parse_errors(doc: &Document) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     if !doc.tree.root_node().has_error() {
         return found;
@@ -718,6 +757,37 @@ mod tests {
         );
         assert_eq!(found("Name: x\nVersion: %{x\n%description\nd\n")[0].0, 1);
         assert!(found("Name: x\n%if 1\nRequires: y\n%endif\n").is_empty());
+    }
+
+    #[test]
+    fn the_options_without_their_argument_are_syntax_errors() {
+        let found = |line: &str| -> Vec<String> {
+            let d = crate::document::tests::doc(&format!("Name: x\n%prep\n{line}\n\n%build\nx\n"));
+            syntax(&d).into_iter().map(|d| d.message).collect()
+        };
+        for (line, option) in [
+            ("%patch -P", "-P"),
+            ("%patch -P 0 -b", "-b"),
+            ("%setup -q -a", "-a"),
+            ("%autosetup -p", "-p"),
+        ] {
+            assert_eq!(found(line), [format!("syntax-error missing argument of `{option}`")]);
+        }
+        // Once, for those the parser rejects.
+        for line in ["%setup -n", "%autopatch -m", "%autopatch -p"] {
+            assert_eq!(found(line).len(), 1, "{line}");
+        }
+        for line in [
+            "%patch -P 0 -p1 -b .orig",
+            "%patch -P0 -R",
+            "%setup -q -T -c",
+            "%setup -qn foo -a 1",
+            "%setup -q %{?x:-a 1}",
+            "%autosetup -N -n %{name}-b",
+            "%autopatch -p1 -v",
+        ] {
+            assert!(found(line).is_empty(), "{line}");
+        }
     }
 
     #[test]
