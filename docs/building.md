@@ -20,6 +20,21 @@ To build a static binary, which runs in containers of any distribution:
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl
 ```
 
+The release workflow builds the binaries of macOS on Linux too, because GitHub often lacks machines with macOS. With
+[uv](https://docs.astral.sh/uv/) installed, `xtask/macos.py` does the same, and checks the oldest macOS that the binary
+supports:
+
+```sh
+rustup target add aarch64-apple-darwin
+xtask/macos.py aarch64-apple-darwin
+```
+
+The CI runs these binaries on macOS, with the tests that take the one of `SPECLS`:
+
+```sh
+SPECLS=/path/to/specls cargo test --test check --test lsp
+```
+
 The other builds, like those of macOS and Windows, download the static binary of their version for `--container`. That
 version must be released: until then, use a static binary to try `--container`.
 

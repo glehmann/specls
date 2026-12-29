@@ -107,12 +107,13 @@ jobs:
             os: ubuntu-24.04-arm
             rust: stable
             target: aarch64-unknown-linux-musl
+          # Built on Linux, as GitHub often lacks machines with macOS.
           - build: macos-amd64
-            os: macos-15
+            os: ubuntu-24.04
             rust: stable
             target: x86_64-apple-darwin
           - build: macos-arm64
-            os: macos-15
+            os: ubuntu-24.04
             rust: stable
             target: aarch64-apple-darwin
           - build: windows-amd64
@@ -137,11 +138,22 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
 
+      - if: endsWith(matrix.target, '-apple-darwin')
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - name: Build release binary
         shell: bash
         run: |
-          cargo +${{ matrix.rust }} build --target ${{ matrix.target }} --release
+          if [[ $TARGET = *-apple-darwin ]]; then
+            xtask/macos.py "$TARGET"
+          else
+            cargo +${{ matrix.rust }} build --target "$TARGET" --release
+          fi
           echo "BIN=target/${{ matrix.target }}/release/specls${{ matrix.exe }}" >> $GITHUB_ENV
+        env:
+          TARGET: ${{ matrix.target }}
 
       - name: Determine archive name
         shell: bash

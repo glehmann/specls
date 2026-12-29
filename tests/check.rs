@@ -6,7 +6,9 @@ use std::process::Command;
 /// Run `specls check` with `args` in `dir`, without the tools of the system: its exit code, and
 /// its findings, but those that depend on rpm.
 fn check(dir: &Path, args: &[&str]) -> (i32, Vec<String>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_specls"))
+    // Like a released binary.
+    let specls = std::env::var("SPECLS").unwrap_or(env!("CARGO_BIN_EXE_specls").into());
+    let output = Command::new(specls)
         .args(["check", "--linter", "none", "--no-shellcheck"])
         .args(args)
         .current_dir(dir)

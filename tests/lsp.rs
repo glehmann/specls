@@ -8,6 +8,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+/// The binary to test: that of `SPECLS`, like a released one, else the one of this build.
+fn specls() -> String {
+    std::env::var("SPECLS").unwrap_or(env!("CARGO_BIN_EXE_specls").into())
+}
+
 /// specls, with its messages read on a thread.
 struct Server {
     child: Child,
@@ -23,7 +28,7 @@ impl Server {
 
     /// Start it with the workspace at the URI `root`, if any.
     fn start_in(root: Value, args: &[&str]) -> Self {
-        Self::spawn(root, Command::new(env!("CARGO_BIN_EXE_specls")).args(args))
+        Self::spawn(root, Command::new(specls()).args(args))
     }
 
     #[cfg(unix)]
@@ -34,7 +39,7 @@ impl Server {
         std::fs::set_permissions(&rpmlint, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-        let mut command = Command::new(env!("CARGO_BIN_EXE_specls"));
+        let mut command = Command::new(specls());
         command.args(["--linter", "rpmlint", "--no-shellcheck"]).env("PATH", path);
         Self::spawn(Value::Null, &mut command)
     }
