@@ -253,10 +253,11 @@ jobs:
         working-directory: editor/vscode
         run: npx ovsx publish --trusted-publishing --packagePath *.vsix
 
-  # With crates.io's trusted publishing: no token stored in the repository.
+  # With crates.io's trusted publishing: no token stored in the repository. Last, as
+  # a version of a crate can't be replaced.
   publish-crate:
     name: publish-crate
-    needs: ['create-release']
+    needs: ['create-release', 'build-release', 'vscode-extension']
     runs-on: ubuntu-latest
     permissions:
       contents: read
