@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use lsp_types::{Diagnostic, DiagnosticSeverity, DiagnosticTag, NumberOrString, Range};
+use lsp_types::{Diagnostic, DiagnosticSeverity, DiagnosticTag, NumberOrString, Position, Range};
 use tree_sitter::Node;
 
 use crate::document::Document;
@@ -105,7 +105,17 @@ fn parse_errors(doc: &Document) -> Vec<Diagnostic> {
     let mut visit = true;
     loop {
         let node = cursor.node();
-        if visit && node.is_missing() {
+        if visit && node.kind() == "missing_tag" {
+            // `%if 0` makes a comment of its lines.
+            if !crate::conditions::never_read(doc, node) {
+                let line = node.start_position().row;
+                let start = doc.offset(Position::new(line as u32, 0));
+                let text = doc.line(line);
+                let blanks = text.len() - text.trim_start().len();
+                let at = doc.range(start + blanks..start + text.trim_end().len());
+                found.push(warning(at, SYNTAX, "line without a tag"));
+            }
+        } else if visit && node.is_missing() {
             let at = doc.range(node.start_byte()..node.start_byte());
             found.push(warning(at, SYNTAX, &format!("missing {}", node.kind())));
         } else if visit && node.is_error() && !has_error_inside(node) {
@@ -121,8 +131,8 @@ fn parse_errors(doc: &Document) -> Vec<Diagnostic> {
             };
             found.push(warning(at, SYNTAX, &details));
         }
-        // Into the nodes with errors only.
-        if visit && node.has_error() && cursor.goto_first_child() {
+        // Into the nodes with errors only, but the missing tags reported above.
+        if visit && node.has_error() && node.kind() != "missing_tag" && cursor.goto_first_child() {
             continue;
         }
         if cursor.goto_next_sibling() {
@@ -766,14 +776,46 @@ mod tests {
     }
 
     #[test]
+    fn lines_without_a_tag_and_tags_without_a_value_differ() {
+        let d = crate::document::tests::doc(
+            "Name: x\nVersion:\n%if 0%{?a}\n  rm -f *.orig \n%endif\n%build\nx\n",
+        );
+        let found: Vec<(Range, String)> =
+            syntax(&d).into_iter().map(|d| (d.range, d.message)).collect();
+        let at = |line, from, to| Range::new(Position::new(line, from), Position::new(line, to));
+        assert_eq!(
+            found,
+            [
+                (at(1, 8, 8), "syntax-error missing value".to_string()),
+                (at(3, 2, 14), "syntax-error line without a tag".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_lines_no_build_reads_need_no_tag() {
+        let lines = |text: &str| -> Vec<u32> {
+            let d = crate::document::tests::doc(&format!("Name: x\n{text}%build\nx\n"));
+            syntax(&d).iter().map(|d| d.range.start.line).collect()
+        };
+        assert!(lines("%if 0\nrm a\n%endif\n").is_empty());
+        assert!(lines("%if 0\n%if %a\nrm a\n%else\nrm b\n%endif\n%endif\n").is_empty());
+        assert_eq!(lines("%if 0\nrm a\n%else\nrm b\n%endif\n"), [4]);
+        assert_eq!(lines("%if 1\nrm a\n%elif %a\nrm b\n%else\nrm c\n%endif\n"), [2]);
+        assert_eq!(lines("%if %a\nrm a\n%elif 0\nrm b\n%else\nrm c\n%endif\n"), [2, 6]);
+        // A build on another system, or with another macro, reads these.
+        assert_eq!(lines("%ifarch 0\nrm a\n%endif\n"), [2]);
+        assert_eq!(lines("%if_with 0\nrm a\n%endif\n"), [2]);
+        assert_eq!(lines("%if \"%{a}\" == \"1\"\nrm a\n%endif\n"), [2]);
+    }
+
+    #[test]
     fn the_text_after_else_and_endif_is_a_syntax_error() {
         let found = |text: &str| -> Vec<(Range, String)> {
             let d = crate::document::tests::doc(text);
             syntax(&d).into_iter().map(|d| (d.range, d.message)).collect()
         };
-        let at = |line, from, to| {
-            Range::new(lsp_types::Position::new(line, from), lsp_types::Position::new(line, to))
-        };
+        let at = |line, from, to| Range::new(Position::new(line, from), Position::new(line, to));
         assert_eq!(
             found("Name: x\n%if 1\n%else foo\n%endif # a\n%build\n%if 1\nx\n  %endif 1 2\n"),
             [

@@ -348,6 +348,34 @@ impl Walk<'_> {
     }
 }
 
+/// Whether no build reads `node`, whatever its options and its system: conditions without a macro
+/// skip it, like `%if 0`.
+pub fn never_read(doc: &Document, node: Node) -> bool {
+    let value = |branch: Node| {
+        let directive =
+            doc.text[branch.start_byte()..].split(|c| c != '%' && !is_name_char(c)).next();
+        let text = doc.node_text(branch.child_by_field_name("condition")?).trim();
+        if !matches!(directive, Some("%if" | "%elif")) || text.contains('%') {
+            return None;
+        }
+        Expression::parse(text)?.truth()
+    };
+    let mut child = node;
+    while let Some(parent) = child.parent() {
+        let mut cursor = parent.walk();
+        let others: Vec<_> = parent.children_by_field_name("alternative", &mut cursor).collect();
+        let skipped = match others.iter().position(|other| *other == child) {
+            Some(i) => [&[parent], &others[..i]].concat().iter().any(|b| value(*b) == Some(true)),
+            None => value(parent) == Some(false),
+        };
+        if skipped {
+            return true;
+        }
+        child = parent;
+    }
+    false
+}
+
 fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }

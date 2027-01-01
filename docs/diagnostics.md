@@ -70,7 +70,7 @@ specls adds checks of its own, on what the linters don't see:
 
 | Check | What it reports |
 | --- | --- |
-| Syntax errors | An `%if` without `%endif`, an unclosed `%{`, an option without its argument, like `%patch -P`, text after `%else` or `%endif`, which rpm rejects since its version 4.20… They appear at once, before the linter, but on the line you type, only with its findings. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. When rpm reports an error on the same line, only the error of rpm appears. |
+| Syntax errors | An `%if` without `%endif`, an unclosed `%{`, an option without its argument, like `%patch -P`, text after `%else` or `%endif`, which rpm rejects since its version 4.20, a line without a tag in the preamble, but not under `%if 0`, which packagers use for comments… They appear at once, before the linter, but on the line you type, only with its findings. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. When rpm reports an error on the same line, only the error of rpm appears. |
 | `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
 | `source-not-found` | A `Source` tag whose file is neither beside the spec, nor in `../SOURCES`, nor in the list of the sources kept elsewhere: `sources`, as in Fedora, or `../SOURCES/sha1.lst`, as in Mageia. |
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
