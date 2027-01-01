@@ -5,6 +5,7 @@
 //! syntax tree.
 
 mod actions;
+mod alt;
 mod check;
 mod checks;
 mod completion;
@@ -97,7 +98,8 @@ options:      [--macro-cache DIR] [--spec-doc FILE]
               [--linter rpmlint|rpmcrab|none] [--rpmlint-config PATH]
               [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
               [--no-shellcheck] [--no-checks] [--ignore CODE]...
-              [--expand | --no-expand] [--container IMAGE] [--version]
+              [--alt-linux auto|accept|reject] [--expand | --no-expand]
+              [--container IMAGE] [--version]
 
   --macro-cache DIR  copy the rpm macro files go-to-definition points at
                      to DIR, at their full path: when specls runs in a
@@ -134,10 +136,16 @@ options:      [--macro-cache DIR] [--spec-doc FILE]
                      which they are by default, and which the container
                      installs with --container
   --no-checks        don't report the findings of specls's own checks, like
-                     the undefined macros, but the syntax errors and the
-                     inactive branches of the conditionals
+                     the undefined macros, but the syntax errors, the syntax
+                     of ALT Linux and the inactive branches of the
+                     conditionals
   --ignore CODE      don't report the findings of code CODE, whatever their
                      source, like unused-macro or SC2086
+  --alt-linux auto|accept|reject
+                     whether to accept what only the rpm of ALT Linux reads,
+                     like %if_with and BuildRequires(pre), or to report it:
+                     by default, specls accepts it on ALT Linux, and in the
+                     specs whose release starts with alt, like alt1
   --expand, --no-expand
                      have rpm expand the macros, with rpmspec -P, on hover
                      and to show the spec as rpm sees it, which runs the
@@ -344,6 +352,10 @@ fn run() -> Result<ExitCode> {
             "--rpmlintrc-dir" => options.lint.rpmlintrc_dir = Some(value()?),
             "--no-shellcheck" => options.lint.shellcheck = false,
             "--no-checks" => options.lint.checks = false,
+            "--alt-linux" => {
+                options.lint.alt =
+                    value()?.to_str().and_then(alt::Syntax::parse).ok_or_else(|| anyhow!(USAGE))?;
+            }
             "--expand" => options.expand = Some(true),
             "--no-expand" => options.expand = Some(false),
             "--ignore" => options.ignore.push(value()?.to_string_lossy().into_owned()),
@@ -373,7 +385,7 @@ fn run() -> Result<ExitCode> {
                     args.push(arg.clone());
                     args.extend(rest.next().map(|path| container::inner(path.as_ref())));
                 }
-                "--linter" | "--ignore" | "--format" => {
+                "--linter" | "--ignore" | "--format" | "--alt-linux" => {
                     args.push(arg.clone());
                     args.extend(rest.next().cloned());
                 }

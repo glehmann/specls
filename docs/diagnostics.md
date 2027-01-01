@@ -71,6 +71,7 @@ specls adds checks of its own, on what the linters don't see:
 | Check | What it reports |
 | --- | --- |
 | Syntax errors | An `%if` without `%endif`, an unclosed `%{`, an option without its argument, like `%patch -P`, text after `%else` or `%endif`, which rpm rejects since its version 4.20, a line without a tag in the preamble, but not under `%if 0`, which packagers use for comments… They appear at once, before the linter, but on the line you type, only with its findings. They are warnings, on the first line of the error, because the parser may be wrong where rpm is not. When rpm reports an error on the same line, only the error of rpm appears. |
+| `alt-linux-only` | The syntax that only the rpm of ALT Linux reads, like `%if_with x`, `%ifdef x` and `BuildRequires(pre):`. specls accepts it on ALT Linux, and in the specs whose release starts with `alt`, like `alt1`, in the tag or the changelog. `--alt-linux` [changes it](#choosing-what-specls-reports). |
 | `patch-not-found` | A `Patch` tag whose file is neither beside the spec nor in `../SOURCES`. |
 | `source-not-found` | A `Source` tag whose file is neither beside the spec, nor in `../SOURCES`, nor in the list of the sources kept elsewhere: `sources`, as in Fedora, or `../SOURCES/sha1.lst`, as in Mageia. |
 | `patch-not-declared` | A `.patch` or `.diff` file of the spec's directory that neither the spec nor the other files there name. Those files include the patch lists a spec includes. |
@@ -207,12 +208,14 @@ specls checks the sources of the specs only. To check the packages you build, ru
 
 - `--linter none` runs no linter.
 - `--no-shellcheck` checks no scripts.
-- `--no-checks` turns off the checks of specls, rpm's parse warnings included. The syntax errors and the inactive
-  branches of the conditionals are still shown.
+- `--no-checks` turns off the checks of specls, rpm's parse warnings included. The syntax errors, `alt-linux-only` and the
+  inactive branches of the conditionals are still shown.
+- `--alt-linux accept` never reports the syntax of ALT Linux, and `--alt-linux reject` always does, even in its specs,
+  like to share a spec with another distribution.
 - `--ignore CODE` drops the findings of a code, whatever their source: a check of specls, of the linter, or of
   shellcheck, like `unused-macro` or `SC2086`. It can be repeated.
 - A filter in an rpmlintrc file hides a finding of the linter. The code action **Suppress** writes it for you, see
   [Code actions](features.md#code-actions).
 
-In VS Code, the settings `specls.linter`, `specls.shellcheck`, `specls.checks` and `specls.ignore` set these options.
-In the settings of a workspace, they apply to one project.
+In VS Code, the settings `specls.linter`, `specls.shellcheck`, `specls.checks`, `specls.altLinux` and `specls.ignore` set
+these options. In the settings of a workspace, they apply to one project.

@@ -260,6 +260,10 @@ impl Walk<'_> {
             target("_target_cpu", "architecture")
         } else if directive.ends_with("os") {
             target("_target_os", "OS")
+        } else if !matches!(directive[1..].split(|c| !is_name_char(c)).next(), Some("if" | "elif"))
+        {
+            // The macros of ALT Linux, like `%if_with x`, test something else.
+            (None, String::new())
         } else {
             self.condition(text)
         }
@@ -748,6 +752,13 @@ Requires: d
         // rpm parses the spec again for noarch.
         let noarch = inactive_lines(&format!("Name: x\nBuildArch: noarch\n{text}"));
         assert_eq!(noarch.iter().map(|f| f.0).collect::<Vec<_>>(), [3]);
+    }
+
+    #[test]
+    fn the_conditionals_of_alt_linux_are_unknown() {
+        let text = "%define a 0\n%if_enabled %a\nx\n%else\ny\n%endif\n%ifdef 0\nx\n%endif\n%Nif_ver_lt 0\nx\n%endif\n";
+        assert!(inactive_lines(text).is_empty());
+        assert_eq!(inactive_lines("%if(0)\nx\n%endif\n").len(), 1);
     }
 
     #[test]

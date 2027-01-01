@@ -111,8 +111,9 @@ first folder.
 | --- | --- | --- |
 | `specls.linter` | `auto` | Choose `rpmlint`, `rpmcrab` or `none`. `auto` uses rpmlint in a container and no linter elsewhere. |
 | `specls.shellcheck` | `true` | Check shell scripts with ShellCheck when installed. |
-| `specls.checks` | `true` | Run built-in checks. Syntax errors and inactive branches stay visible even when this is off. |
+| `specls.checks` | `true` | Run built-in checks. Syntax errors, `alt-linux-only` and inactive branches stay visible even when this is off. |
 | `specls.ignore` | `[]` | Hide diagnostics by code, regardless of source. |
+| `specls.altLinux` | `auto` | `accept` or `reject` the syntax that only ALT Linux's RPM reads, like `%if_with`. `auto` accepts it on ALT Linux and in specs whose release starts with `alt`. |
 | `specls.container` | `""` | Run the server in a container based on this image. |
 | `specls.expand` | `auto` | Set RPM expansion to `on` or `off`. `auto` enables it in a container or when rpmlint or rpmcrab runs. |
 | `specls.bumpRelease` | `true` | Offer release bump actions. Turn this off if another tool manages releases. |

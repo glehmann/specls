@@ -149,11 +149,15 @@ pub fn is_syntax(diagnostic: &Diagnostic) -> bool {
     matches!(&diagnostic.code, Some(NumberOrString::String(code)) if code == SYNTAX)
 }
 
-/// Drop the syntax errors on the lines of an error of rpm, which tells more.
+/// Drop the syntax errors, and the syntax of ALT Linux, on the lines of an
+/// error of rpm, which tells more.
 pub fn prefer_rpm_errors(diagnostics: &mut Vec<Diagnostic>) {
     let rpm = |d: &&Diagnostic| matches!(&d.code, Some(NumberOrString::String(code)) if code == "specfile-error");
     let lines: Vec<u32> = diagnostics.iter().filter(rpm).map(|d| d.range.start.line).collect();
-    diagnostics.retain(|d| !is_syntax(d) || !lines.contains(&d.range.start.line));
+    let syntax = |d: &Diagnostic| {
+        is_syntax(d) || d.code == Some(NumberOrString::String(crate::alt::ALT_ONLY.into()))
+    };
+    diagnostics.retain(|d| !syntax(d) || !lines.contains(&d.range.start.line));
 }
 
 fn has_error_inside(node: Node) -> bool {

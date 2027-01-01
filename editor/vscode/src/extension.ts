@@ -29,6 +29,10 @@ function options(config: WorkspaceConfiguration): string[] {
   for (const code of config.get<string[]>("ignore", [])) {
     args.push("--ignore", code);
   }
+  const altLinux = config.get<string>("altLinux");
+  if (altLinux && altLinux !== "auto") {
+    args.push("--alt-linux", altLinux);
+  }
   const expand = config.get<string>("expand");
   if (expand === "on" || expand === "off") {
     args.push(expand === "on" ? "--expand" : "--no-expand");

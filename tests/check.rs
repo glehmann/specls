@@ -89,3 +89,23 @@ fn the_findings_are_printed_for_reviewdog() {
     assert_eq!(check(&dir, &["--format", "xml", "bad"]).0, 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_syntax_of_alt_linux_is_accepted_in_its_specs() {
+    let dir = directory("alt");
+    for (name, release) in [("alt", "alt1"), ("other", "1")] {
+        let text = format!("Name: x\nRelease: {release}\n%if_with a\n%endif\n");
+        std::fs::write(dir.join(format!("{name}.spec")), text).unwrap();
+    }
+    let found = |mode: &[&str]| -> Vec<String> {
+        let (_, found) = check(&dir, &[mode, &["alt.spec", "other.spec"]].concat());
+        let only = |l: &String| l.contains("alt-linux-only");
+        found.into_iter().filter(only).map(|l| l.split(':').next().unwrap().into()).collect()
+    };
+    assert_eq!(found(&["--alt-linux", "reject"]), ["alt.spec", "other.spec"]);
+    assert_eq!(found(&["--alt-linux", "accept"]), [""; 0]);
+    // On ALT Linux, both are accepted.
+    assert!(!found(&[]).contains(&"alt.spec".to_string()));
+    assert_eq!(check(&dir, &["--alt-linux", "maybe"]).0, 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

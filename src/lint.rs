@@ -32,6 +32,8 @@ pub struct Config {
     /// Whether specls reports its own findings, beyond the syntax errors
     /// and the inactive branches.
     pub checks: bool,
+    /// Whether the specs may have the syntax of ALT Linux.
+    pub alt: crate::alt::Syntax,
 }
 
 impl Default for Config {
@@ -42,6 +44,7 @@ impl Default for Config {
             rpmlintrc_dir: None,
             shellcheck: true,
             checks: true,
+            alt: Default::default(),
         }
     }
 }
@@ -354,6 +357,13 @@ pub fn lint_loop(
                     .filter(|d| d.code == Some(NumberOrString::String(INACTIVE.into())))
                     .map(|d| d.range)
                     .collect();
+                // Like the syntax errors, without the checks too.
+                diagnostics.extend(crate::alt::diagnostics(
+                    doc,
+                    config.alt,
+                    rpm.as_ref(),
+                    &inactive,
+                ));
             }
             let active = |d: &Diagnostic| {
                 !inactive.iter().any(|r| r.start <= d.range.start && d.range.end <= r.end)

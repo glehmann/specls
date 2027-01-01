@@ -357,16 +357,17 @@ See [exit codes and output](docs/diagnostics.md#checking-specs-without-an-editor
 specls check [--strict] [--format text|rdjsonl] [OPTIONS] [PATH]...
 specls [--macro-cache DIR] [--spec-doc FILE] [--linter rpmlint|rpmcrab|none]
        [--rpmlint-config PATH] [--rpmlintrc-dir DIR] [--packages FILE] [--no-bump]
-       [--no-shellcheck] [--no-checks] [--ignore CODE]... [--expand | --no-expand]
-       [--container IMAGE] [--version]
+       [--no-shellcheck] [--no-checks] [--ignore CODE]... [--alt-linux auto|accept|reject]
+       [--expand | --no-expand] [--container IMAGE] [--version]
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--linter NAME` | Choose `rpmlint`, `rpmcrab` or `none`. The default is `rpmlint` in a container and `none` elsewhere. |
 | `--no-shellcheck` | Skip ShellCheck. |
-| `--no-checks` | Disable built-in checks except for syntax errors and inactive branches. |
+| `--no-checks` | Disable built-in checks except for syntax errors, `alt-linux-only` and inactive branches. |
 | `--ignore CODE` | Hide a diagnostic from any source. Repeat for each code. |
+| `--alt-linux MODE` | `accept` or `reject` the syntax that only ALT Linux's RPM reads, like `%if_with`. The default, `auto`, accepts it on ALT Linux and in specs whose release starts with `alt`. |
 | `--expand`, `--no-expand` | Enable or disable RPM expansion on hover and in the expanded spec view. Expansion runs spec code. |
 | `--no-bump` | Hide release bump actions if another tool manages your releases. |
 | `--container IMAGE` | Run specls [in a container](#in-containers) based on `IMAGE`. |

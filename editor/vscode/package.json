@@ -126,7 +126,7 @@
         "specls.checks": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Report the findings of the checks of specls, like the undefined macros. The syntax errors and the inactive branches are shown either way."
+          "markdownDescription": "Report the findings of the checks of specls, like the undefined macros. The syntax errors, `alt-linux-only` and the inactive branches are shown either way."
         },
         "specls.ignore": {
           "type": "array",
@@ -135,6 +135,21 @@
           },
           "default": [],
           "markdownDescription": "The codes of the findings not to report, whatever their source, like `[\"unused-macro\", \"SC2086\"]`."
+        },
+        "specls.altLinux": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "accept",
+            "reject"
+          ],
+          "enumDescriptions": [
+            "Accept it on ALT Linux, and in the specs whose release starts with alt, like alt1.",
+            "Never report it.",
+            "Always report it."
+          ],
+          "default": "auto",
+          "markdownDescription": "Whether to accept the syntax that only the rpm of ALT Linux reads, like `%if_with` and `BuildRequires(pre)`."
         },
         "specls.expand": {
           "type": "string",
