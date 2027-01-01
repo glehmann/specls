@@ -53,6 +53,12 @@ pub const SYNTAX: &str = "syntax-error";
 /// wrong where rpm is not.
 pub fn syntax(doc: &Document) -> Vec<Diagnostic> {
     let mut found = parse_errors(doc);
+    // The parser accepts this text, which rpm ignored before 4.20.
+    found.extend(macros::nodes(doc).filter(|n| n.kind() == "extra_text").map(|n| {
+        let at = n.start_byte();
+        let directive = doc.text[..at].split_whitespace().next_back().unwrap_or_default();
+        warning(doc.range(n.byte_range()), SYNTAX, &format!("extra text after `{directive}`"))
+    }));
     for (at, option) in missing_arguments(doc) {
         // The parser rejects some of these lines too.
         if !found.iter().any(|d| d.range.start.line == at.start.line) {
@@ -757,6 +763,24 @@ mod tests {
         );
         assert_eq!(found("Name: x\nVersion: %{x\n%description\nd\n")[0].0, 1);
         assert!(found("Name: x\n%if 1\nRequires: y\n%endif\n").is_empty());
+    }
+
+    #[test]
+    fn the_text_after_else_and_endif_is_a_syntax_error() {
+        let found = |text: &str| -> Vec<(Range, String)> {
+            let d = crate::document::tests::doc(text);
+            syntax(&d).into_iter().map(|d| (d.range, d.message)).collect()
+        };
+        let at = |line, from, to| {
+            Range::new(lsp_types::Position::new(line, from), lsp_types::Position::new(line, to))
+        };
+        assert_eq!(
+            found("Name: x\n%if 1\n%else foo\n%endif # a\n%build\n%if 1\nx\n  %endif 1 2\n"),
+            [
+                (at(2, 6, 9), "syntax-error extra text after `%else`".to_string()),
+                (at(7, 9, 12), "syntax-error extra text after `%endif`".to_string()),
+            ]
+        );
     }
 
     #[test]
