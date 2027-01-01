@@ -152,6 +152,10 @@ fn scriptlet(word: &str) -> Option<String> {
             "Runs after rpm installs a matching package. It also runs after rpm installs \
              this package if a matching package is already installed.",
         ),
+        "%trigger" => trigger(
+            "Short for `%triggerin`: runs after rpm installs a matching package. It also runs after \
+             rpm installs this package if a matching package is already installed.",
+        ),
         "%triggerun" => trigger(
             "Runs before rpm removes a matching package. It also runs before rpm removes \
              this package if a matching package is installed.",

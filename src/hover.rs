@@ -317,6 +317,7 @@ A license file.
         // Without a manual too.
         let (text, version) = describe(None, "%global").unwrap();
         assert!(text.starts_with("**%global**\n\nDefines a macro"));
+        assert!(describe(None, "%trigger").unwrap().0.contains("%trigger -- glibc < 2.40"));
         assert_eq!(version, None);
         assert!(describe(None, "%prep").is_none());
     }

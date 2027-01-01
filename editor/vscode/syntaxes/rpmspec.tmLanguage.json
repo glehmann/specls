@@ -59,7 +59,7 @@
       "name": "comment.line.number-sign.rpmspec"
     },
     "lua-scriptlet": {
-      "begin": "^(%(?:pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun)))\\b(.*-p\\s*<lua>.*)$",
+      "begin": "^(%(?:pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun)))\\b(.*-p\\s*<lua>.*)$",
       "beginCaptures": {
         "1": {
           "name": "entity.name.namespace.rpmspec"
@@ -72,7 +72,7 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#conditional"
@@ -90,7 +90,7 @@
       "contentName": "meta.embedded.block.lua"
     },
     "scriptlet": {
-      "begin": "^(%(?:prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun)))\\b(.*)$",
+      "begin": "^(%(?:prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun)))\\b(.*)$",
       "beginCaptures": {
         "1": {
           "name": "entity.name.namespace.rpmspec"
@@ -104,7 +104,7 @@
         }
       },
       "comment": "An end, as a while would make the shell grammar read each continued line as a new command.",
-      "end": "^(?=%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "end": "^(?=%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#conditional"
@@ -135,7 +135,7 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#comment"
@@ -168,7 +168,7 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#conditional"
@@ -192,7 +192,7 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#comment"
@@ -222,7 +222,7 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": []
     },
     "list": {
@@ -239,7 +239,7 @@
           ]
         }
       },
-      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)",
+      "while": "^(?!%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)",
       "patterns": [
         {
           "include": "#comment"
@@ -311,7 +311,7 @@
           ]
         },
         {
-          "match": "(?!^%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|(?:file|transfile)?trigger(?:prein|in|un|postun))\\b)%[?!]*[A-Za-z_]\\w*",
+          "match": "(?!^%(?:package|description|files|changelog|sourcelist|patchlist|prep|generate_buildrequires|conf|build|install|check|clean|pre|post|preun|postun|pretrans|posttrans|preuntrans|postuntrans|verifyscript|trigger(?:prein)?|(?:file|transfile)?trigger(?:in|un|postun))\\b)%[?!]*[A-Za-z_]\\w*",
           "name": "entity.name.function.preprocessor.rpmspec"
         }
       ]

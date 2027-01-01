@@ -59,6 +59,7 @@ const SECTIONS: &[&str] = &[
     "preuntrans",
     "postuntrans",
     "verifyscript",
+    "trigger",
     "triggerprein",
     "triggerin",
     "triggerun",
@@ -405,10 +406,10 @@ mod tests {
 
     #[test]
     fn section_names_may_have_capitals() {
-        let text = "Name: x\n%Package libs\n%BUILD\n%Buildfoo\n";
+        let text = "Name: x\n%Package libs\n%BUILD\n%Buildfoo\n%trigger -- a";
         assert_eq!(
             sections(text),
-            [("", 0), ("package", 1), ("build", 2), ("build", 2), ("build", 2), ("build", 2)]
+            [("", 0), ("package", 1), ("build", 2), ("build", 2), ("trigger", 4), ("trigger", 4)]
         );
     }
 

@@ -104,6 +104,7 @@ const KEYWORDS: &[&str] = &[
     "%preuntrans",
     "%postuntrans",
     "%verifyscript",
+    "%trigger",
     "%triggerin",
     "%triggerun",
     "%triggerpostun",
@@ -684,6 +685,7 @@ Requires: gl
         let found = labels(11, 3);
         assert!(found.contains(&"%license".to_string()));
         assert!(found.contains(&"%package".to_string()));
+        assert!(found.contains(&"%trigger".to_string()));
         assert!(found.contains(&"%srcname".to_string()));
         assert!(found.contains(&"%_bindir".to_string()));
         // Mid-line, only macros.
