@@ -40,15 +40,16 @@ jobs:
       with:
         persist-credentials: false
     - run: cargo build
-    # podman, in WSL
+    # podman, in WSL. It takes about a minute, but its machine sometimes fails to start.
     - if: matrix.build == 'windows'
+      timeout-minutes: 10
       run: |
         gh release download -R containers/podman -p 'podman-remote-release-windows_amd64.zip'
         7z x -opodman podman-remote-release-windows_amd64.zip > /dev/null
         export PATH="$PWD/$(dirname "$(find podman -name podman.exe)"):$PATH"
         cygpath -w "$(dirname "$(command -v podman)")" >> $GITHUB_PATH
         podman machine init
-        podman machine start
+        podman machine start || { podman machine stop || true; podman machine start; }
         podman version
       env:
         GH_TOKEN: ${{ github.token }}
