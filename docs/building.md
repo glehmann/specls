@@ -44,7 +44,7 @@ has its own tests, in `editor/vscode`: `npm test` runs them in VS Code.
 `tests/distros.py` checks that specls works in a container of each distribution it supports: rpmlint, ShellCheck, the
 expansion of the macros, `%dist`, the packages of macros and those of the repositories. It needs podman, the network and
 the static binary, and takes about a minute by distribution. It keeps the images in a temporary storage, so it doesn't
-touch yours:
+touch yours. When a distribution fails, it prints the log and tries once more, because mirrors fail at times:
 
 ```sh
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --target x86_64-unknown-linux-musl

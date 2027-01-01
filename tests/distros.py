@@ -23,7 +23,7 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -92,6 +92,8 @@ MACRO_PACKAGES = 10
 # The mirrors of some distributions are slow.
 BUILD_TIMEOUT = 1800
 LINT_TIMEOUT = 60
+# A distribution that fails in this time is tested again.
+RETRY_TIME = 600
 
 
 class Server:
@@ -256,7 +258,7 @@ def podman_env(tmp):
 
 
 def test(name, specls):
-    """The problems of the distribution `name`, the end of the log if any, and the time taken."""
+    """The problems of the distribution `name`, the log if any, and the time taken."""
     start = time.monotonic()
     # Not in /tmp, which may be in memory.
     tmp = Path(tempfile.mkdtemp(prefix=f"specls-{name}-", dir="/var/tmp"))
@@ -269,14 +271,28 @@ def test(name, specls):
     except (OSError, RuntimeError, ValueError) as e:
         wrong = [f"{type(e).__name__}: {e}"]
     log = tmp / "log"
-    end = log.read_text(errors="replace").splitlines()[-40:] if wrong and log.exists() else []
+    lines = log.read_text(errors="replace").splitlines() if wrong and log.exists() else []
     # The files of the images belong to other users, which only podman can remove.
     remove = ["podman", "unshare", "rm", "-rf", tmp / "data", tmp / "run"]
     subprocess.run(remove, env=podman_env(tmp), capture_output=True, check=False)
     shutil.rmtree(tmp, ignore_errors=True)
     if tmp.exists():
         print(f"{name}: {tmp} is left to remove", file=sys.stderr)
-    return wrong, end, time.monotonic() - start
+    return wrong, lines, time.monotonic() - start
+
+
+def passes(name, specls):
+    """Whether the distribution `name` passes, at the second try if its mirrors failed."""
+    for retry in (True, False):
+        wrong, log, seconds = test(name, specls)
+        retry = retry and seconds < RETRY_TIME
+        result = ("retry" if retry else "FAILED") if wrong else "ok"
+        lines = [f"{result:6} {name} ({seconds:.0f} s)"]
+        lines += [f"       - {problem}" for problem in wrong]
+        lines += [f"       | {line}" for line in log]
+        print("\n".join(lines), flush=True)
+        if not (wrong and retry):
+            return not wrong
 
 
 def main():
@@ -294,18 +310,10 @@ def main():
     if not specls.exists():
         parser.error(f"no {specls}: build it, or give another with --specls")
 
-    failed = []
+    names = args.names or list(DISTROS)
     with ThreadPoolExecutor(args.jobs) as pool:
-        tests = {pool.submit(test, name, specls): name for name in args.names or DISTROS}
-        for done in as_completed(tests):
-            name = tests[done]
-            wrong, log, seconds = done.result()
-            print(f"{'FAILED' if wrong else 'ok':6} {name} ({seconds:.0f} s)", flush=True)
-            for problem in wrong:
-                print(f"       - {problem}")
-            if wrong:
-                failed.append(name)
-                print("".join(f"       | {line}\n" for line in log), end="", flush=True)
+        results = pool.map(lambda name: passes(name, specls), names)
+    failed = [name for name, passed in zip(names, results) if not passed]
     if failed:
         sys.exit(f"failed: {', '.join(failed)}")
 
