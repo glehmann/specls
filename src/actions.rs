@@ -377,7 +377,7 @@ fn entry(
     evr: Option<String>,
     item: &str,
 ) -> Option<TextEdit> {
-    let header = (0..doc.line_count()).find(|&i| doc.line(i).trim_end() == "%changelog")?;
+    let header = crate::warnings::changelog(doc)?;
     let next = (header + 1..doc.line_count()).map(|i| doc.line(i).trim()).find(|l| !l.is_empty());
     if next == Some("%autochangelog") {
         return None;
@@ -474,7 +474,7 @@ fn unsuffixed(release: &str) -> &str {
 /// The version of the latest changelog entry, without its epoch nor release:
 /// `1.2` of `* Mon Jan 01 2024 A <a@b> - 1:1.2-3`.
 fn latest_version(doc: &Document) -> Option<String> {
-    let header = (0..doc.line_count()).find(|&i| doc.line(i).trim_end() == "%changelog")?;
+    let header = crate::warnings::changelog(doc)?;
     let entry = (header + 1..doc.line_count()).map(|i| doc.line(i)).find(|l| l.starts_with('*'))?;
     let (version, _) = entry.split_whitespace().last()?.rsplit_once('-')?;
     Some(version.rsplit(':').next()?.to_string())
@@ -865,6 +865,7 @@ echo a\u{a0}b\u{a0}c
         assert!(
             changelog_entry(&doc("Name: foo\n%changelog\n%autochangelog\n"), "d", "p").is_none()
         );
+        assert!(changelog_entry(&doc("Name: foo\n%Changelog\n"), "d", "p").is_some());
         // No EVR with %autorelease.
         let d = doc("Name: foo\nVersion: 1\nRelease: %autorelease\n%changelog\n");
         let action = changelog_entry(&d, "D", "P").unwrap();

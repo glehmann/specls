@@ -34,7 +34,12 @@ pub fn section_kind(kind: &str) -> Option<SymbolKind> {
 /// whose conditional holds the header.
 fn headless(doc: &Document, node: Node) -> bool {
     ["files", "description"].contains(&node.kind())
-        && !doc.node_text(node).trim_start().starts_with(&format!("%{}", node.kind()))
+        && !doc
+            .node_text(node)
+            .trim_start()
+            .strip_prefix('%')
+            .and_then(|text| text.get(..node.kind().len()))
+            .is_some_and(|name| name.eq_ignore_ascii_case(node.kind()))
 }
 
 /// The sections, each holding the macros it defines, and the macros defined
@@ -298,7 +303,15 @@ Summary: Devel
     }
 
     #[test]
+    fn section_names_may_have_capitals() {
+        let d = doc("Name: x\n%Description\nd\n%Files devel\n/a\n%FILES\n/b\n");
+        assert_eq!(outline(&symbols(&d)), ["%Description 1-2", "%Files devel 3-4", "%FILES 5-6"]);
+    }
+
+    #[test]
     fn the_lines_after_an_endif_are_no_section() {
+        let d = doc("%if 1\n%description\na\n%endif\nété comme hiver\n");
+        assert_eq!(outline(&symbols(&d)), ["%description 1-2"]);
         let d = doc("%if 1\n%files\n/a\n%endif\n%{b}\n/c\n%define d 1\n/e\n");
         assert_eq!(outline(&symbols(&d)), ["%files 1-2", "%d 6-6"]);
         let ranges: Vec<_> =

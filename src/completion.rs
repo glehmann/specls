@@ -284,7 +284,7 @@ fn section_at(doc: &Document, line: usize) -> Option<&'static str> {
         let rest = doc.line(i).strip_prefix('%')?;
         let end =
             rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
-        Some(match &rest[..end] {
+        Some(match rest[..end].to_ascii_lowercase().as_str() {
             "package" => "package",
             "description" => "description",
             "files" => "files",
@@ -690,6 +690,12 @@ Requires: gl
         let found = labels(8, 8);
         assert!(found.contains(&"%srcname".to_string()));
         assert!(!found.contains(&"%package".to_string()));
+    }
+
+    #[test]
+    fn sections_are_found_with_capitals() {
+        let d = crate::document::tests::doc("Name: x\n%Files\n/a\n%Build\nmake\n");
+        assert_eq!([0, 2, 4].map(|l| section_at(&d, l)), [None, Some("files"), Some("scriptlet")]);
     }
 
     #[test]

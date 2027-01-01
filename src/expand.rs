@@ -33,8 +33,7 @@ const EXPANSIONS: &[&str] = &[
 /// where rpm doesn't expand the macros, and for the expansions on several
 /// lines. When the macro there is `parametric`, `%name` takes the rest of its line as arguments.
 pub fn target(doc: &Document, position: Position, parametric: bool) -> Option<(String, usize)> {
-    let changelog = (0..position.line as usize).any(|i| doc.line(i).trim_end() == "%changelog");
-    if changelog {
+    if crate::warnings::changelog(doc).is_some_and(|header| header < position.line as usize) {
         return None;
     }
     let offset = doc.offset(position);
@@ -168,6 +167,7 @@ mod tests {
         assert_eq!(at(3, 28), Some(("%{y}".into(), 3)));
         assert_eq!(at(3, 24), Some(("%{?x:%{y}}".into(), 3)));
         assert_eq!(at(5, 5), None);
+        assert_eq!(target(&doc("%Changelog\n- %{name}\n"), Position::new(1, 5), false), None);
     }
 
     #[test]

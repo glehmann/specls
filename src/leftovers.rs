@@ -37,7 +37,7 @@ pub fn diagnostics(doc: &Document) -> Vec<Diagnostic> {
                 add(row, BUILDROOT, "rpm ignores this tag, and sets %{buildroot} itself");
             }
             // The lines of `%install -a` come after others.
-            "install" if row == header && line.trim() == "%install" => {
+            "install" if row == header && line.trim().eq_ignore_ascii_case("%install") => {
                 let end = (row + 1..lines.len()).find(|&r| sections[r].1 != header);
                 let script = &lines[row + 1..end.unwrap_or(lines.len())];
                 let blank = |l: &&str| l.trim().is_empty() || l.trim_start().starts_with('#');
@@ -123,6 +123,7 @@ mod tests {
         let cleaned = |script: &str| !found(&format!("Name: x\n%install\n{script}\n")).is_empty();
         assert!(cleaned("[ \"%{buildroot}\" != \"/\" ] && rm -rf \"%{buildroot}\""));
         assert!(cleaned("%{__rm} -rf %{buildroot}/\nmkdir -p %{buildroot}"));
+        assert!(!found("Name: x\n%Install\nrm -rf %{buildroot}\n").is_empty());
         assert!(!cleaned("make install\nrm -rf %{buildroot}"));
         assert!(!cleaned("rm -rf %{buildroot}/usr"));
         assert!(!cleaned("rm -rf %{buildroot} build"));

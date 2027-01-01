@@ -202,7 +202,12 @@ fn files_package(line: &str, values: &HashMap<String, String>) -> String {
     }
 }
 
-/// The section of each line of `text`, like `build`, with the line of its
+/// The line of the `%changelog` header.
+pub fn changelog(doc: &Document) -> Option<usize> {
+    (0..doc.line_count()).find(|&i| doc.line(i).trim_end().eq_ignore_ascii_case("%changelog"))
+}
+
+/// The section of each line of `text`, like `build` in lowercase, with the line of its
 /// header, and `""` for the preamble.
 pub fn sections(text: &str) -> Vec<(&'static str, usize)> {
     let mut section = ("", 0);
@@ -212,7 +217,9 @@ pub fn sections(text: &str) -> Vec<(&'static str, usize)> {
         .map(|(row, line)| {
             if let Some(rest) = line.strip_prefix('%') {
                 let word = rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next();
-                if let Some(&known) = SECTIONS.iter().find(|s| Some(**s) == word) {
+                if let Some(&known) =
+                    SECTIONS.iter().find(|s| word.is_some_and(|w| w.eq_ignore_ascii_case(s)))
+                {
                     section = (known, row);
                 }
             }
@@ -394,6 +401,15 @@ mod tests {
             .into_iter()
             .map(|d| (d.range.start.line, d.message))
             .collect()
+    }
+
+    #[test]
+    fn section_names_may_have_capitals() {
+        let text = "Name: x\n%Package libs\n%BUILD\n%Buildfoo\n";
+        assert_eq!(
+            sections(text),
+            [("", 0), ("package", 1), ("build", 2), ("build", 2), ("build", 2), ("build", 2)]
+        );
     }
 
     #[test]
